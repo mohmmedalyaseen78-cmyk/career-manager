@@ -132,12 +132,17 @@ def main():
                     "--disable-features=Translate,msEdgeSidebarV2", "--lang=ar"]
             if os.environ.get("CM_GPU") != "1":
                 args.append("--disable-gpu")  # target hardware has an old integrated GPU: software rendering is steadier
+            t0 = time.time()
             proc = subprocess.Popen(args)
             proc.wait()
-            time.sleep(1.5)  # a second window/instance may hand over; the beacon on page close also quits
-            with game.lock:
-                game.close()
-            os._exit(0)
+            if time.time() - t0 > 30:  # the window really ran and was closed
+                time.sleep(1.5)
+                with game.lock:
+                    game.close()
+                os._exit(0)
+            log("edge process returned early (handed over to another instance): staying alive; /api/bye will quit")
+            while True:  # window lives in another Edge process: keep serving until the page closes (/api/bye)
+                time.sleep(3600)
         else:
             import webbrowser
             log("Edge not found: using default browser")
