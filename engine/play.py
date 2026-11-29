@@ -8,7 +8,79 @@ from . import talents as T
 from .match import FORMATIONS, MatchSession, auto_lineup, available
 from .names_ar import pick_unique_name  # noqa: F401
 
-DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, xi=[])
+DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, xi=[], bench=[], roles={})
+
+
+ROLES = {  # position -> [(key, Arabic label)] ; first is the default
+    "LB": [("balanced", "ظهير متوازن"), ("attacking", "ظهير هجومي"), ("defensive", "ظهير دفاعي")],
+    "RB": [("balanced", "ظهير متوازن"), ("attacking", "ظهير هجومي"), ("defensive", "ظهير دفاعي")],
+    "CB": [("balanced", "قلب دفاع متوازن"), ("stopper", "مدافع قاطع"), ("ballplaying", "مدافع بنّاء")],
+    "CDM": [("balanced", "ارتكاز متوازن"), ("holding", "ارتكاز ثابت"), ("playmaker", "ارتكاز صانع")],
+    "CM": [("balanced", "وسط متوازن"), ("box", "وسط شامل"), ("playmaker", "وسط صانع"), ("holding", "وسط دفاعي")],
+    "CAM": [("balanced", "صانع ألعاب"), ("shadow", "مهاجم ثانٍ"), ("creator", "مبدع")],
+    "LM": [("balanced", "جناح وسط متوازن"), ("wide", "جناح عريض"), ("inside", "جناح داخلي")],
+    "RM": [("balanced", "جناح وسط متوازن"), ("wide", "جناح عريض"), ("inside", "جناح داخلي")],
+    "LW": [("balanced", "جناح متوازن"), ("wide", "جناح عريض"), ("inside", "جناح يقطع للداخل")],
+    "RW": [("balanced", "جناح متوازن"), ("wide", "جناح عريض"), ("inside", "جناح يقطع للداخل")],
+    "ST": [("balanced", "رأس حربة متوازن"), ("target", "رأس حربة مرتكز"), ("poacher", "قناص"), ("false9", "مهاجم وهمي")],
+    "GK": [("balanced", "حارس متوازن"), ("sweeper", "حارس مندفع")],
+}
+ROLE_MODS = {  # temporary in-match attribute shifts
+    "attacking": dict(crossing=4, sprint_speed=2, stamina=2, standing_tackle=-4, def_awareness=-4, interceptions=-3),
+    "defensive": dict(standing_tackle=3, def_awareness=4, interceptions=3, crossing=-4, dribbling=-3),
+    "stopper": dict(standing_tackle=4, aggression=3, heading_accuracy=2, short_passing=-3, vision=-3),
+    "ballplaying": dict(short_passing=4, long_passing=4, vision=3, ball_control=2, standing_tackle=-3, aggression=-3),
+    "holding": dict(interceptions=4, def_awareness=4, standing_tackle=3, finishing=-4, shot_power=-3, dribbling=-3),
+    "playmaker": dict(vision=5, short_passing=4, long_passing=4, standing_tackle=-4, interceptions=-3),
+    "box": dict(stamina=5, standing_tackle=2, finishing=2, vision=-2),
+    "shadow": dict(positioning=4, finishing=4, composure=2, long_passing=-4),
+    "creator": dict(vision=5, short_passing=3, dribbling=3, finishing=-3),
+    "wide": dict(crossing=5, sprint_speed=3, finishing=-3, short_passing=-2),
+    "inside": dict(finishing=4, dribbling=3, long_shots=3, crossing=-5),
+    "target": dict(strength=5, heading_accuracy=5, jumping=3, sprint_speed=-3, dribbling=-3),
+    "poacher": dict(finishing=5, positioning=5, composure=2, short_passing=-4, stamina=-3),
+    "false9": dict(vision=5, short_passing=4, dribbling=3, finishing=-3, heading_accuracy=-4),
+    "sweeper": dict(gk_kicking=4, gk_speed=4, gk_positioning=-2),
+}
+PLAN_GROUPS = {
+    "pace": ("السرعة", ["acceleration", "sprint_speed"]),
+    "shooting": ("التسديد", ["finishing", "shot_power", "long_shots", "volleys"]),
+    "passing": ("التمرير", ["short_passing", "long_passing", "vision", "crossing"]),
+    "dribbling": ("المراوغة", ["dribbling", "ball_control", "agility", "balance"]),
+    "defending": ("الدفاع", ["interceptions", "def_awareness", "standing_tackle", "sliding_tackle"]),
+    "physical": ("البدنية", ["stamina", "strength", "jumping", "aggression"]),
+    "goalkeeping": ("حراسة المرمى", ["gk_diving", "gk_handling", "gk_reflexes", "gk_positioning"]),
+}
+
+
+def get_plans(con):
+    return get_setting(con, "plans", {}) or {}
+
+
+def set_plan(con, pid, group):
+    pl = get_plans(con)
+    if group in (None, "", "none"):
+        pl.pop(str(pid), None)
+    elif group in PLAN_GROUPS:
+        pl[str(pid)] = group
+    else:
+        raise ValueError("bad plan")
+    put_setting(con, "plans", pl)
+    return pl
+
+
+def _apply_role(p, role):
+    mods = ROLE_MODS.get(role)
+    if not mods or not p.get("attrs"):
+        return p
+    names = A.ATTRS
+    at = list(A.unpack(p["attrs"]))
+    for k, d in mods.items():
+        i = names.index(k)
+        at[i] = max(1, min(99, at[i] + d))
+    q = dict(p)
+    q["attrs"] = A.pack(at)
+    return q
 
 
 def get_prefs(con):
@@ -28,6 +100,8 @@ def set_prefs(con, **kw):
             raise ValueError("bad mentality")
         if k in ("pressing", "tempo"):
             v = max(0, min(100, int(v)))
+        if k == "roles":
+            v = {pos: r for pos, r in (v or {}).items() if pos in ROLES and r in {x[0] for x in ROLES[pos]}}
         if k in DEFAULT_PREFS:
             p[k] = v
     s["prefs"] = p
@@ -47,12 +121,24 @@ def put_setting(con, key, value):
         con.execute("UPDATE career_info SET settings=?", (json.dumps(s, ensure_ascii=False),))
 
 
+def _roles(res, prefs):
+    roles = prefs.get("roles") or {}
+    return [(sp, _apply_role(p, roles.get(sp))) if roles.get(sp) else (sp, p) for sp, p in res]
+
+
 def user_side(squad, prefs):
     """(lineup, bench) honouring the manager's chosen XI when valid, else auto. Missing/unavailable picks are replaced."""
     f = prefs.get("formation", "4-3-3")
     auto, bench = auto_lineup(squad, f)
     xi = [i for i in prefs.get("xi", [])]
     by = {p["id"]: p for p in squad}
+    slots0 = FORMATIONS[f]
+    if len(xi) == 11 and len(set(xi)) == 11 and all(i in by and available(by[i]) for i in xi):
+        res = [(slots0[k], by[xi[k]]) for k in range(11)]   # exact manager placement, slot by slot
+        used = set(xi)
+        pref = [by[i] for i in prefs.get("bench", []) if i in by and i not in used and available(by[i])]
+        rest = sorted([p for p in squad if available(p) and p["id"] not in used and p["id"] not in {q["id"] for q in pref}], key=lambda p: -p["ovr"])
+        return _roles(res, prefs), (pref + rest)[:9]
     chosen = [by[i] for i in xi if i in by and available(by[i])]
     if len(chosen) < 11:
         # fill the rest with best auto players not chosen
@@ -68,6 +154,7 @@ def user_side(squad, prefs):
         best = max(pool, key=lambda p: A.ovr_at(p["attrs"], sp) - (0 if p["pos"] == sp or sp in p["pos2"].split(",") else 2))
         res[i] = (sp, best)
         left.remove(best)
+    res = _roles(res, prefs)
     used = {p["id"] for _, p in res}
     bn = sorted([p for p in squad if available(p) and p["id"] not in used], key=lambda p: -p["ovr"])[:9]
     return res, bn
@@ -119,12 +206,17 @@ def squad_view(con, club_id, season):
 
 
 # ---------------------------------------------------------------- offseason
+def pot_cap(r):
+    return r["potential"]
+
+
 def offseason(con, on_rows):
     """Develop every player, renew AI contracts, release the user's expired contracts, refill thin squads with new talents."""
     info = con.execute("SELECT season,seed,club_id FROM career_info").fetchone()
     new_season, user = info["season"], info["club_id"]  # called AFTER end_season (season already incremented)
     rng = random.Random(f"{info['seed']}:{new_season}:offseason")
     stats = {r[0]: r for r in on_rows}
+    plans = get_plans(con)
     matches = 38.0
     rows = con.execute("SELECT id,pos,birth_date,ovr,potential,growth,attrs,club_id,contract_end,wage,injury_days,morale "
                        "FROM v_player WHERE club_id IS NOT NULL").fetchall()
@@ -142,9 +234,18 @@ def offseason(con, on_rows):
         pot = max(ovr, T.update_potential(r["ovr"], r["potential"], age, share, rng))
         d = ovr - r["ovr"]
         at = r["attrs"]
-        if d and at:
+        plan = plans.get(str(r["id"])) if r["club_id"] == user else None
+        if plan and age <= 31 and ovr < pot_cap(r):
+            ovr += 1
+            d += 1
+        if (d or plan) and at:
             a = list(A.unpack(at))
-            at = A.pack([max(1, min(99, x + d)) for x in a])
+            a = [max(1, min(99, x + d)) for x in a]
+            if plan:
+                for k in PLAN_GROUPS[plan][1]:
+                    i = A.ATTRS.index(k)
+                    a[i] = min(99, a[i] + (4 if age <= 21 else 3 if age <= 26 else 2))
+            at = A.pack(a)
         ce = r["contract_end"] or new_season
         wage, club = r["wage"], r["club_id"]
         if ce < new_season:  # contract expired

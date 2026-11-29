@@ -2,7 +2,7 @@
 (()=>{const {S,$,$$,E,M,ic,POS,api,toast,modal,closeModal,go}=CM;
 const EVT={goal:['goal','هدف'],pen_goal:['penalty','هدف من ركلة جزاء'],pen_miss:['penalty','ركلة جزاء ضائعة'],yc:['yellow-card','بطاقة صفراء'],rc:['red-card','بطاقة حمراء'],sub:['substitution','تبديل'],injury:['injury','إصابة'],save:['save-glove','تصدٍّ'],corner:['corner','ركنية']};
 let st=null,feed=[],timer=null,speed=1,subOut=null,tab='sub';
-async function startMatch(){const r=await api('match/start');if(r.error)return;st=r;feed=[];speed=1;subOut=null;tab='sub';go('match');draw(true)}
+async function startMatch(){const r=await api('match/start');if(r.error)return;CM.snd('whistle');st=r;feed=[];speed=1;subOut=null;tab='sub';go('match');draw(true)}
 function evLine(e){const t=EVT[e.type]||['whistle',e.type];const mine=(e.side===st.side);const nm=e.name?E(e.name):'';const n2=e.name2?(e.type==='sub'?` ← ${E(e.name2)}`:` (صناعة ${E(e.name2)})`):'';
 return `<div class="evr ${mine?'me':''}"><span class="mm num">${e.minute}'</span><i class="ev ev-${t[0]}" style="zoom:.6"></i><span>${t[1]} ${nm}${n2}</span></div>`}
 function draw(full){const m=st,me=m.sides[m.side],op=m.sides[1-m.side];const H=m.sides[0],A=m.sides[1];
@@ -33,7 +33,9 @@ else{const left=m.max_subs-me.subs;p.innerHTML=`<div class="muted" style="paddin
 $$('[data-o]',p).forEach(r=>r.onclick=()=>{subOut=+r.dataset.o;panel()});
 $$('[data-i]',p).forEach(r=>r.onclick=async()=>{if(me.vacant&&!subOut){const q=await api('match/act',{act:'fill',in:+r.dataset.i,from:st.n_events});if(!q.error){merge(q);draw()}return}
 if(!subOut){toast('اختر اللاعب الذي سيخرج أولاً',true);return}pause();const q=await api('match/act',{act:'sub',out:subOut,in:+r.dataset.i,from:st.n_events});if(q.error)return;if(q.result!=='ok'){toast({no_substitutions_left:'استنفدت التبديلات',goalkeeper_swap_needs_goalkeeper:'حارس المرمى لا يُبدَّل إلا بحارس',in_player_unavailable:'اللاعب غير متاح'}[q.result]||'تعذّر التبديل',true)}else subOut=null;merge(q);draw()})}}
-function merge(r){const keep=feed;st=r;feed=keep.concat(r.events||[]);}
+function merge(r){const keep=feed,old=st;st=r;feed=keep.concat(r.events||[]);
+(r.events||[]).forEach(e=>{const mine=e.side===r.side;if(e.type==='goal'||e.type==='pen_goal')CM.snd(mine?'goal':'conceded');else if(e.type==='yc'||e.type==='rc')CM.snd('card');else if(e.type==='sub')CM.snd('sub');else if(e.type==='injury')CM.snd('err')});
+if(old&&((r.half&&!old.half)||(r.finished&&!old.finished)))CM.snd('whistle')}
 function ctl(){const m=st,c=$('#ctl');
 if(m.finished){c.innerHTML=`<button class="btn pri" id="fin">${ic('check')}إنهاء المباراة وعرض التقرير</button>`;$('#fin').onclick=finish;return}
 c.innerHTML=`<button class="btn pri" id="pp">${timer?ic('pause')+'إيقاف مؤقت':ic('play')+'تشغيل'}</button><button class="btn" id="e1">حتى الحدث التالي</button><button class="btn" id="m5">+5 دقائق</button><button class="btn" id="hf">${m.minute<45?'حتى الاستراحة':'حتى النهاية'}</button><button class="btn" id="en">${ic('next')}إنهاء فوري</button><span style="flex:1"></span><label class="muted">السرعة</label><select class="inp" id="sp">${[['1','عادية'],['2','سريعة'],['4','أسرع']].map(([v,t])=>`<option value="${v}" ${+v===speed?'selected':''}>${t}</option>`).join('')}</select>`;
@@ -44,7 +46,7 @@ const goalish=(r.events||[]).some(e=>['goal','pen_goal','rc','injury'].includes(
 timer=setTimeout(tick,(goalish?1500:600)/speed)};timer=setTimeout(tick,50);ctl()}
 function pause(){if(timer){clearTimeout(timer);timer=null;ctl()}}
 async function finish(){const r=await api('match/commit');if(r.error)return;S.home=r.home;const rp=r.report;go('game');
-modal('تقرير المباراة',`<div style="text-align:center"><div style="display:flex;justify-content:center;gap:16px;align-items:center"><b style="width:180px;text-align:left">${E(rp.away)}</b><b class="num big" style="font-size:42px">${rp.score[1]} - ${rp.score[0]}</b><b style="width:180px;text-align:right">${E(rp.home)}</b></div></div>
+modal('تقرير المباراة',`<div style="text-align:center"><div style="display:flex;justify-content:center;gap:16px;align-items:center"><b style="width:180px;text-align:right">${E(rp.home)}</b><b class="num big" style="font-size:42px">${rp.score[1]} - ${rp.score[0]}</b><b style="width:180px;text-align:left">${E(rp.away)}</b></div></div>
 <div class="cols" style="margin-top:14px"><div class="card" style="padding:12px"><h3 style="padding:0 0 6px">أبرز اللاعبين</h3>${rp.top.map(p=>`<div class="pl-row"><b>${E(p.name)}</b><span class="sp"></span>${p.goals?`⚽${p.goals} `:''}${p.assists?`🅰${p.assists} `:''}<span class="ovr num h">${p.rating}</span></div>`).join('')}<div class="muted" style="padding-top:8px">رجل المباراة: ${E(rp.motm||'—')}</div></div>
 <div class="card" style="padding:12px"><h3 style="padding:0 0 6px">الإحصاءات</h3>${(()=>{const a=rp.team_stats[0],b=rp.team_stats[1];const row=(l,k,f=x=>x)=>`<div class="stat"><b class="num">${f(b[k])}</b><span>${l}</span><b class="num">${f(a[k])}</b></div>`;return row('الاستحواذ','possession',x=>x+'%')+row('التسديدات','shots')+row('على المرمى','on_target')+row('الأهداف المتوقعة','xg')+row('الركنيات','corners')+row('الأخطاء','fouls')})()}</div></div>`,[{t:'متابعة',pri:1,f:()=>{closeModal();CM.render()}}],{w:760});CM.render()}
 Object.assign(CM,{startMatch})})();

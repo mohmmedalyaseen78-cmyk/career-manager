@@ -187,7 +187,9 @@ class Game:
             out.append(j)
         lu, bn = P.user_side(db.squad(self.con, info["club_id"]), P.get_prefs(self.con))
         return dict(players=out, prefs=P.get_prefs(self.con), formations=list(P.FORMATIONS), slots=P.FORMATIONS,
-                    xi=[p["id"] for _, p in lu], xi_slots=[s for s, _ in lu], bench=[p["id"] for p in bn])
+                    xi=[p["id"] for _, p in lu], xi_slots=[s for s, _ in lu], bench=[p["id"] for p in bn],
+                    roles={k: [list(x) for x in v] for k, v in P.ROLES.items()}, plans=P.get_plans(self.con),
+                    plan_groups={k: v[0] for k, v in P.PLAN_GROUPS.items()})
 
     def set_prefs(self, b):
         return P.set_prefs(self.con, **{k: b[k] for k in b if k in P.DEFAULT_PREFS})
@@ -477,6 +479,10 @@ class Game:
             self.cm.autosave(self.con, backup=True)
             return dict(ok=True, home=self.home(), **r)
 
+    def plan(self, b):
+        P.set_plan(self.con, int(b["pid"]), b.get("group"))
+        return dict(plans=P.get_plans(self.con))
+
     def training(self, b=None):
         if b:
             P.set_training(self.con, b.get("focus"), b.get("intensity"))
@@ -619,7 +625,7 @@ def route(g, ep, q, b):
         "match/advance": lambda: g.match_advance(b), "match/act": lambda: g.match_act(b), "match/commit": lambda: g.match_commit(),
         "season/end": lambda: g.season_end(), "archive": lambda: g.archive(),
         "offers": lambda: g.offers(), "offer/act": lambda: g.offer_act(int(b["id"]), b["act"]),
-        "cups": lambda: g.cups(), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
+        "cups": lambda: g.cups(), "plan": lambda: g.plan(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
         "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()),
     }
     if ep not in table:
