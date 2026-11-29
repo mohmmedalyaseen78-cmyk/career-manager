@@ -165,7 +165,8 @@ class Game:
         rows = [dict(pos=i + 1, club=self.cname(r["club_id"]), id=r["club_id"], p=r["p"], w=r["w"], d=r["d"], l=r["l"], gf=r["gf"], ga=r["ga"],
                      gd=r["gf"] - r["ga"], pts=r["pts"], me=r["club_id"] == user) for i, r in enumerate(tbl)]
         conf = J.board_confidence(c)
-        return dict(season=f"{season}/{(season + 1) % 100:02d}", season_year=season, date=info["cur_date"], finished=S.next_date(c) is None,
+        ph = M.photo_paths(c, self.saves)
+        return dict(photo=ph["version"] if ph["has_photo"] else 0, season=f"{season}/{(season + 1) % 100:02d}", season_year=season, date=info["cur_date"], finished=S.next_date(c) is None,
                     club=dict(id=user, name=info["club_name"], league=lg["name_ar"] or lg["name"], tier=lg["tier"], position=pos,
                               league_size=len(tbl), transfer_budget=fin["transfer_budget"], wage_budget=fin["wage_budget"]),
                     manager=dict(name=info["manager_name"], reputation=prof["reputation"]),
@@ -233,6 +234,10 @@ class Game:
         v.update(player=dict(id=p["id"], name=p["name_ar"], pos=p["pos"], age=st["ctx"]["player"]["age"], ovr=p["ovr"],
                              club=self.cname(p["club_id"]) if p["club_id"] else "بلا نادٍ", wage=p["wage"]),
                  budget=N.get_finance(self.con, self.info()["club_id"])["transfer_budget"], extra=extra or {})
+        if st["kind"] == "sell":
+            v["offer"] = int(st.get("current_offer") or 0)
+            v["buyer"] = self.cname(st["ctx"]["buyer"]["club_id"])
+            v["player"]["club"] = self.cname(self.info()["club_id"])
         if st["stage"] in ("confirm",) or st["status"] in ("agreed", "done"):
             v["impact"] = N.budget_impact(st)
         return v
@@ -543,6 +548,15 @@ def make_handler(game):
             u = urlparse(self.path)
             if u.path.startswith("/api/"):
                 return self._api(u.path[5:], {k: v[0] for k, v in parse_qs(u.query).items()}, {})
+            if u.path == "/photo.jpg":
+                with game.lock:
+                    ph = M.photo_paths(game.con, game.saves) if game.con else {}
+                if ph.get("has_photo"):
+                    data = open(ph["thumb"], "rb").read()
+                    self.send_response(200); self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+                    return
+                self.send_response(404); self.end_headers(); return
             self._static(u.path)
 
         def do_POST(self):

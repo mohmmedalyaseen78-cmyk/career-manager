@@ -17,7 +17,9 @@ $('#hn').textContent=H.club;$('#an').textContent=A.club;$('#sc').textContent=`${
 $('#mn').textContent=m.finished?'انتهت المباراة':m.half?'استراحة الشوط':`الدقيقة ${m.minute}`;
 $('#feed').innerHTML=feed.slice().reverse().map(evLine).join('')||'<div class="muted" style="padding:14px">لم تبدأ الأحداث بعد.</div>';
 $$('.stab',el).forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
-$('#onp').innerHTML=me.on.map(p=>`<div class="pl-row"><span class="pos" style="width:70px">${POS[p.pos]||p.pos}</span><b>${E(p.name)}</b><span class="sp"></span>${CM.ovrC(p.ovr)}</div>`).join('');
+{const G={GK:0,DEF:1,MID:2,ATT:3},grp=p=>{const x=String(p.pos);return x==='GK'?0:/B$|^CB|^LB|^RB|^LWB|^RWB|DEF/.test(x)?1:/M$|^CM|^CDM|^CAM|^LM|^RM|MID/.test(x)?2:3};
+const rows=[[],[],[],[]];me.on.forEach(p=>rows[grp(p)].push(p));
+$('#onp').innerHTML=`<div class="pitch">${rows.slice().reverse().map(r=>`<div class="prow">${r.map(p=>`<div class="pdot"><i>${p.ovr}</i><span>${E((p.name||'').split(' ').slice(-1)[0])}</span></div>`).join('')}</div>`).join('')}</div>`}
 panel();ctl()}
 function panel(){const m=st,me=m.sides[m.side],op=m.sides[1-m.side],p=$('#mp');
 $$('#match .stab').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
