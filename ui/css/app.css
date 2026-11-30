@@ -239,3 +239,17 @@ input[type=range]{accent-color:var(--gold)}#fm,#mf{direction:ltr;text-align:left
 #goalfx .gf2{font-size:34px;color:#fff;margin-top:6px}#goalfx .gf3{font-size:20px;color:#e8dcc0;margin-top:8px}
 @keyframes gfx{from{opacity:0;transform:scale(.9)}to{opacity:1;transform:none}}
 .pre .pt{text-align:center;color:var(--t2)}.pre .pv{display:flex;justify-content:center;gap:18px;align-items:center;font-size:22px;margin:8px 0 12px}.pre .pv span{color:var(--t2);font-size:14px}
+
+#sefx{position:fixed;inset:0;z-index:200;background:radial-gradient(circle at 50% 30%,#3a1a21f2,#0d0f10fa);display:flex;overflow:auto;animation:gfx .6s ease}
+.sebox{text-align:center;max-width:980px;width:94%;padding:14px;position:relative;z-index:2;margin:auto}
+.sebox h1{font-size:44px;color:#C5A46D;margin:2px 0 6px;text-shadow:0 4px 20px #000}.trophy{font-size:64px;animation:bob 1.6s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-10px) scale(1.05)}}
+.sesum{display:flex;gap:22px;justify-content:center;margin:12px 0;color:var(--t2)}.sesum b{color:#fff;font-size:20px;margin-left:5px}
+.secols{display:grid;grid-template-columns:1fr 1fr;gap:14px;text-align:right}
+.sg{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid #2a2f33}.sg.ok span:first-child{color:#C5A46D}.sg.no{opacity:.55}.sg.tot{font-size:17px;color:#C5A46D;border:0;padding-top:10px}
+.confetti{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}.confetti i{position:absolute;top:-20px;width:9px;height:16px;opacity:.9;animation:fall 3.4s linear infinite}
+@keyframes fall{to{transform:translateY(110vh) rotate(540deg)}}
+.bar{height:6px;background:#2a2f33;border-radius:3px;margin:5px 0;overflow:hidden}.bar i{display:block;height:100%}
+.fp{display:grid;grid-template-columns:290px 1fr;gap:18px;align-items:start}.fp1{position:sticky;top:0}.gcols{columns:2;column-gap:26px}.gg{break-inside:avoid;margin-bottom:6px}.fp1,.fp2{min-width:0}
+.ar{display:flex;gap:10px;padding:2px 0;font-size:14px}.ar span:first-child{flex:1;color:var(--t2)}
+.fpst{display:flex;gap:16px;flex-wrap:wrap}.fpst span{display:flex;flex-direction:column;align-items:center;color:var(--t2);font-size:12px}.fpst b{font-size:20px;color:#fff}

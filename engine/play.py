@@ -210,6 +210,11 @@ def pot_cap(r):
     return r["potential"]
 
 
+def purge_injuries(con, season):
+    con.execute("CREATE TABLE IF NOT EXISTS inj_log(season INTEGER, player_id INTEGER, date TEXT, days INTEGER, cause TEXT)")
+    con.execute("DELETE FROM inj_log WHERE season<?", (season,))
+
+
 def offseason(con, on_rows):
     """Develop every player, renew AI contracts, release the user's expired contracts, refill thin squads with new talents."""
     info = con.execute("SELECT season,seed,club_id FROM career_info").fetchone()
@@ -289,6 +294,7 @@ def end_of_season(con):
     seen = []
     ns = S.end_season(con, on_season_stats=lambda rows: seen.extend([tuple(r) for r in rows]))
     rep = offseason(con, seen)
+    purge_injuries(con, con.execute("SELECT season FROM career_info").fetchone()[0])
     comps.ensure_season(con)
     J.season_reputation_update(con)
     return dict(new_season=ns, **rep)
@@ -329,6 +335,7 @@ def post_day(con, summary):
         mine, theirs = (hg, ag) if u["home"] == user else (ag, hg)
         won, lost = mine > theirs, mine < theirs
     sq = db.squad(con, user)
+    con.execute("CREATE TABLE IF NOT EXISTS inj_log(season INTEGER, player_id INTEGER, date TEXT, days INTEGER, cause TEXT)")
     with con:
         for p in sq:
             pid = p["id"]
@@ -352,6 +359,9 @@ def post_day(con, summary):
                 inj = rng.choice([4, 7, 10, 14, 21])
             if pid in ev_inj:
                 inj = ev_inj[pid]
+            if inj > 0 and inj != max(0, p["injury_days"] - 7) and (p["injury_days"] == 0 or pid in ev_inj):
+                con.execute("INSERT INTO inj_log(season,player_id,date,days,cause) VALUES(?,?,?,?,?)",
+                            (info["season"], pid, info["cur_date"], inj, "match" if pid in ev_inj else "training"))
             if stat == 1 and pid not in ev_red:
                 stat = 0
             if pid in ev_red:
@@ -479,3 +489,64 @@ def return_loans(con):
                 con.execute("UPDATE deal_terms SET terms=? WHERE player_id=?", (json.dumps(t), r["player_id"]))
                 n += 1
     return n
+
+
+# ---------------------------------------------------------------- season goals and rewards
+def _season_numbers(con):
+    info = con.execute("SELECT club_id,season FROM career_info").fetchone()
+    user, season = info["club_id"], info["season"]
+    lid = J.league_of(con, user) if hasattr(J, "league_of") else None
+    tb = S.table(con, season, lid) if lid else []
+    row = next((r for r in tb if r["club_id"] == user), None)
+    pos = (tb.index(row) + 1) if row else None
+    reps = {r[0]: r[1] for r in con.execute("SELECT id,reputation FROM world.clubs")}
+    ids = [r["club_id"] for r in tb]
+    exp = 1 + sum(1 for c in ids if reps.get(c, 0) > reps.get(user, 0))
+    cs = con.execute("""SELECT COUNT(*) FROM fixtures f JOIN results r ON r.fixture_id=f.id WHERE f.season=? AND f.league_id=? AND
+        ((f.home_id=? AND r.ag=0) OR (f.away_id=? AND r.hg=0))""", (season, lid, user, user)).fetchone()[0] if lid else 0
+    cup = con.execute("SELECT COALESCE(MAX(round),0) FROM fixtures WHERE season=? AND league_id BETWEEN 1000 AND 1999 AND (home_id=? OR away_id=?)",
+                      (season, user, user)).fetchone()[0]
+    young = con.execute("""SELECT COUNT(*) FROM player_season_stats s JOIN v_player p ON p.id=s.player_id
+        WHERE s.season=? AND s.club_id=? AND s.apps>=8 AND ?-CAST(substr(p.birth_date,1,4) AS INT)<=21""", (season, user, season)).fetchone()[0]
+    return dict(pos=pos, expected=exp, gf=row["gf"] if row else 0, clean=cs, cup=cup, young=young, size=len(tb), played=row["p"] if row else 0)
+
+
+GOALS = [  # key, label, reward money, reputation
+    ("pos", "إنهاء الدوري في المركز المتوقع أو أفضل", 3_000_000, 1),
+    ("atk", "تسجيل 55 هدفاً في الدوري أو أكثر", 2_000_000, 1),
+    ("def", "الحفاظ على نظافة الشباك في 10 مباريات", 2_000_000, 1),
+    ("cup", "بلوغ ربع نهائي الكأس المحلية", 2_500_000, 1),
+    ("yth", "إشراك لاعب عمره 21 سنة أو أقل في 8 مباريات", 1_500_000, 1),
+]
+
+
+def season_goals(con):
+    n = _season_numbers(con)
+    prog = dict(pos=(n["pos"] or 99, n["expected"]), atk=(n["gf"], 55), **{"def": (n["clean"], 10)}, cup=(n["cup"], 4), yth=(n["young"], 1))
+    out = []
+    for k, label, money, rep in GOALS:
+        cur, tgt = prog[k]
+        done = cur <= tgt if k == "pos" else cur >= tgt
+        out.append(dict(key=k, label=label, current=cur, target=tgt, done=bool(done), money=money, rep=rep, lower_is_better=(k == "pos")))
+    return out
+
+
+def apply_rewards(con, goals, champion=False, cup_won=False, euro_won=False):
+    user = con.execute("SELECT club_id FROM career_info").fetchone()[0]
+    money = rep = 0
+    items = []
+    for g in goals:
+        if g["done"]:
+            money += g["money"]; rep += g["rep"]
+            items.append(dict(label=g["label"], money=g["money"], rep=g["rep"]))
+    for ok, label, m, r in ((champion, "لقب الدوري", 10_000_000, 4), (cup_won, "لقب الكأس المحلية", 5_000_000, 2), (euro_won, "لقب بطولة أوروبية", 8_000_000, 4)):
+        if ok:
+            money += m; rep += r
+            items.append(dict(label=label, money=m, rep=r))
+    if money:
+        f = N.get_finance(con, user)
+        N._set_finance(con, user, f["transfer_budget"] + money)
+    if rep:
+        M.add_reputation(con, rep)
+    ach = get_setting(con, "achievements", []) or []
+    return dict(items=items, money=money, rep=rep)

@@ -24,6 +24,7 @@ from .worldgen import LEAGUES
 
 SEASON = 2026
 from .club_names_ar import AR as AR_CLUBS
+from .stadiums_ar import stadium_of
 from .player_names_ar import AR as AR_PLAYERS
 MIN_SQUAD = 20  # clubs with fewer real players are topped up with flagged SYNTHETIC fillers (and reported)
 SOURCED_OVR = {"EA_OFFICIAL_BASE_ITEM", "MANUAL_SOURCE_OVERRIDE"}
@@ -136,7 +137,7 @@ def import_world(base_csv, out_path, seed=2026, season=SEASON, fill_gaps=True, s
         club_ids[(key, club)] = cid
         short = "".join(ch for ch in club if ch.isalpha())[:3].upper()
         con.execute("INSERT INTO clubs VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (cid, lid, club, AR_CLUBS.get(club, club), short, None, rep, rep * 400_000, rep * 60_000, Q_ESTIMATED))
+                    (cid, lid, club, AR_CLUBS.get(club, club), short, stadium_of(club, AR_CLUBS.get(club, club)), rep, rep * 400_000, rep * 60_000, Q_ESTIMATED))
         report["clubs"] += 1
         report["per_league"][LEAGUES[lid - 1][1]] = report["per_league"].get(LEAGUES[lid - 1][1], 0) + 1
         groups = {}

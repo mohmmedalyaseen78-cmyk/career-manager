@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if getattr(sys, "frozen", False):
     ROOT = getattr(sys, "_MEIPASS", ROOT)
 sys.path.insert(0, ROOT)
+from engine.stadiums_ar import stadium_of
 from engine import attrs as A, comps, db, jobs as J, manager as M, negotiation as N, play as P, season as S  # noqa: E402
 from engine.career import CareerManager  # noqa: E402
 
@@ -41,6 +42,10 @@ class Game:
     def cname(self, cid):
         r = self.con.execute("SELECT name_ar,name FROM world.clubs WHERE id=?", (cid,)).fetchone()
         return (r[0] or r[1]) if r else "—"
+
+    def venue(self, cid):
+        r = self.con.execute("SELECT stadium,name,COALESCE(name_ar,name) FROM world.clubs WHERE id=?", (cid,)).fetchone()
+        return (r[0] or stadium_of(r[1], r[2])) if r else None
 
     def pjson(self, p, detail=False, own=True):
         season = self.info()["season"]
@@ -156,7 +161,7 @@ class Game:
         nxt = None
         if fx:
             opp = fx["away_id"] if fx["home_id"] == user else fx["home_id"]
-            nxt = dict(comp=self.comp_name(fx["league_id"]), id=fx["id"], date=fx["date"], round=fx["round"], home=fx["home_id"] == user, opp=opp, opp_name=self.cname(opp),
+            nxt = dict(venue=self.venue(fx["home_id"]), comp=self.comp_name(fx["league_id"]), id=fx["id"], date=fx["date"], round=fx["round"], home=fx["home_id"] == user, opp=opp, opp_name=self.cname(opp),
                        opp_pos=next((i + 1 for i, r in enumerate(tbl) if r["club_id"] == opp), None))
         last = c.execute("SELECT f.*,r.hg,r.ag FROM fixtures f JOIN results r ON r.fixture_id=f.id WHERE (f.home_id=? OR f.away_id=?) "
                          "ORDER BY f.date DESC LIMIT 1", (user, user)).fetchone()
@@ -404,7 +409,7 @@ class Game:
         comp = None
         if lid:
             comp = self.comp_name(lid) or (self.con.execute("SELECT COALESCE(name_ar,name) FROM world.leagues WHERE id=?", (lid,)).fetchone() or [None])[0]
-        return dict(comp=comp, round=fx.get("round") if isinstance(fx, dict) else None, minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
+        return dict(venue=self.venue(ms.S[0].club_id), comp=comp, round=fx.get("round") if isinstance(fx, dict) else None, minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
                     sides=[self._side_view(ms, 0), self._side_view(ms, 1)], events=ev, n_events=len(ms.events),
                     max_subs=ms.cfg["max_subs"], formations=list(P.FORMATIONS))
 
@@ -459,11 +464,46 @@ class Game:
     def season_end(self):
         if S.next_date(self.con) is not None:
             return dict(error="الموسم لم ينتهِ بعد")
-        h = self.home()
+        info = self.info()
+        goals = P.season_goals(self.con)
+        lid = J.league_of(self.con, info["club_id"])
+        scorers = [dict(name=r[0], club=self.cname(r[1]), goals=r[2], assists=r[3]) for r in self.con.execute(
+            "SELECT COALESCE(p.name_ar,p.name), s.club_id, s.goals, s.assists FROM player_season_stats s JOIN v_player p ON p.id=s.player_id "
+            "WHERE s.season=? AND s.club_id IN (SELECT club_id FROM standings WHERE season=? AND league_id=?) ORDER BY s.goals DESC, s.assists DESC LIMIT 5",
+            (info["season"], info["season"], lid))]
+        best = [dict(name=r[0], club=self.cname(r[1]), rating=round(r[2], 2)) for r in self.con.execute(
+            "SELECT COALESCE(p.name_ar,p.name), s.club_id, s.rating_sum/s.rated FROM player_season_stats s JOIN v_player p ON p.id=s.player_id "
+            "WHERE s.season=? AND s.rated>=15 AND s.club_id IN (SELECT club_id FROM standings WHERE season=? AND league_id=?) ORDER BY 3 DESC LIMIT 3",
+            (info["season"], info["season"], lid))]
+        tb = S.table(self.con, info["season"], lid)
+        champ = self.cname(tb[0]["club_id"]) if tb else None
+        st = comps.user_status(self.con, info["club_id"], info["season"])
+        cup_won = any(w and "كأس" in n for n, _, w in st)
+        euro_won = any(w and ("أوروبا" in n or "الأوروبي" in n) for n, _, w in st)
+        pos = next((i + 1 for i, r in enumerate(tb) if r["club_id"] == info["club_id"]), None)
         out = P.end_of_season(self.con)
+        rewards = P.apply_rewards(self.con, goals, champion=(pos == 1), cup_won=cup_won, euro_won=euro_won)
         self.cm.autosave(self.con, backup=True)
         arch = S.club_archive(self.con)
-        return dict(done=out, last=arch[0] if arch else None, honours=self.cups()["honours"][:6], home=self.home())
+        return dict(done=out, last=arch[0] if arch else None, honours=self.cups()["honours"][:6], home=self.home(),
+                    scorers=scorers, best=best, champion_name=champ, goals=goals, rewards=rewards, cup_won=cup_won, euro_won=euro_won)
+
+    def goals(self):
+        return dict(items=P.season_goals(self.con))
+
+    def player_full(self, pid):
+        p = self.get_player(pid)
+        info = self.info()
+        own = p["club_id"] == info["club_id"]
+        j = self.pjson(p, detail=True, own=own)
+        j["club"] = self.cname(p["club_id"]) if p["club_id"] else "بلا نادٍ"
+        j["nat"], j["foot"], j["height"], j["weight"] = p["nationality"], p["foot"], p["height"], p["weight"]
+        self.con.execute("CREATE TABLE IF NOT EXISTS inj_log(season INTEGER, player_id INTEGER, date TEXT, days INTEGER, cause TEXT)")
+        j["injuries"] = [dict(date=r[0], days=r[1], cause=r[2]) for r in self.con.execute(
+            "SELECT date,days,cause FROM inj_log WHERE season=? AND player_id=? ORDER BY date DESC", (info["season"], pid))]
+        st = self.con.execute("SELECT apps,minutes,goals,assists,yc,rc,rating_sum,rated FROM player_season_stats WHERE season=? AND player_id=?", (info["season"], pid)).fetchone()
+        j["season_stats"] = dict(apps=st[0], minutes=st[1], goals=st[2], assists=st[3], yc=st[4], rc=st[5], rating=round(st[6] / st[7], 2) if st[7] else None) if st else None
+        return j
 
     def archive(self):
         return dict(items=S.club_archive(self.con))
@@ -630,7 +670,7 @@ def route(g, ep, q, b):
         "match/advance": lambda: g.match_advance(b), "match/act": lambda: g.match_act(b), "match/commit": lambda: g.match_commit(),
         "season/end": lambda: g.season_end(), "archive": lambda: g.archive(),
         "offers": lambda: g.offers(), "offer/act": lambda: g.offer_act(int(b["id"]), b["act"]),
-        "cups": lambda: g.cups(), "plan": lambda: g.plan(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
+        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
         "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()),
     }
     if ep not in table:

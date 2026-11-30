@@ -4,7 +4,7 @@ const EVT={miss:['corner','تسديدة خارج المرمى'],goal:['goal','ه
 let st=null,feed=[],timer=null,speed=1,subOut=null,tab='sub';
 async function startMatch(){const r=await api('match/start');if(r.error)return;st=r;feed=[];speed=1;subOut=null;tab='sub';ballY=50;go('match');draw(true);say('مرحباً بكم… المباراة على وشك البدء');
 const avg=x=>Math.round(x.on.reduce((a,p)=>a+p.ovr,0)/Math.max(1,x.on.length)),me=r.sides[r.side],op=r.sides[1-r.side];const li=x=>x.on.map(p=>`<div class="pl-row"><span class="pos" style="width:46px">${p.pos}</span><span>${E(p.name)}</span><span class="sp"></span>${CM.ovrC(p.ovr)}</div>`).join('');
-modal('قبل المباراة',`<div class="pre"><div class="pt">${E(r.comp||'')}${r.round?' · الجولة '+r.round:''}</div><div class="pv"><b>${E(me.club)}</b><span>ضد</span><b>${E(op.club)}</b></div><div class="cols"><div class="card" style="padding:10px"><div class="muted">تشكيلتك · متوسط <b class="num">${avg(me)}</b></div>${li(me)}</div><div class="card" style="padding:10px"><div class="muted">الخصم · متوسط <b class="num">${avg(op)}</b></div>${li(op)}</div></div></div>`,[{t:'انطلاق المباراة',pri:1,f:()=>{closeModal();CM.snd('whistle');if(CM.crowd)CM.crowd(true);play()}},{t:'تعديل الخطة أولاً',f:()=>{closeModal();if(CM.crowd)CM.crowd(true)}}],{w:760})}
+modal('قبل المباراة',`<div class="pre"><div class="pt">${E(r.comp||'')}${r.round?' · الجولة '+r.round:''}${r.venue?' · 🏟 '+E(r.venue):''}</div><div class="pv"><b>${E(me.club)}</b><span>ضد</span><b>${E(op.club)}</b></div><div class="cols"><div class="card" style="padding:10px"><div class="muted">تشكيلتك · متوسط <b class="num">${avg(me)}</b></div>${li(me)}</div><div class="card" style="padding:10px"><div class="muted">الخصم · متوسط <b class="num">${avg(op)}</b></div>${li(op)}</div></div></div>`,[{t:'انطلاق المباراة',pri:1,f:()=>{closeModal();CM.snd('whistle');if(CM.crowd)CM.crowd(true);play()}},{t:'تعديل الخطة أولاً',f:()=>{closeModal();if(CM.crowd)CM.crowd(true)}}],{w:760})}
 const pick=(a,k)=>a[Math.abs(k)%a.length];
 function comment(e,m){const me=e.side===m.side,N=e.name?E(e.name):'اللاعب',N2=e.name2?E(e.name2):'',club=m.sides[e.side]?m.sides[e.side].club:'',k=e.minute*7+(e.name||'').length;
 const T={goal:me?[`⚽ هدف!! ${N} يسكنها الشباك${N2?' بعد تمريرة من '+N2:''}!`,`⚽ جوووول! ${N} يضع ${club} في المقدمة!`,`⚽ لا يُصدَّق! ${N} يسدد ويسجل!`]:[`⚽ هدف على ${m.sides[m.side].club}… ${N} يسجل لـ${club}`,`⚽ ${N} يعاقبكم! الشباك تهتز`],
@@ -27,7 +27,7 @@ if(full||!el.dataset.ready){el.dataset.ready=1;el.innerHTML=`<div class="mh" sty
 <div class="mctl" id="ctl"></div>`;
 $$('.stab',el).forEach(b=>b.onclick=()=>{tab=b.dataset.t;panel()})}
 $('#hn').textContent=H.club;$('#an').textContent=A.club;$('#sc').textContent=`${m.score[1]} - ${m.score[0]}`;
-$('#mn').textContent=m.finished?'انتهت المباراة':m.half?'استراحة الشوط':`الدقيقة ${m.minute}`;
+$('#mn').textContent=(m.finished?'انتهت المباراة':m.half?'استراحة الشوط':`الدقيقة ${m.minute}`)+(m.venue?' · 🏟 '+m.venue:'');
 $('#feed').innerHTML=feed.slice().reverse().map(evLine).join('')||'<div class="muted" style="padding:14px">لم تبدأ الأحداث بعد.</div>';
 $$('.stab',el).forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
 {const G={GK:0,DEF:1,MID:2,ATT:3},grp=p=>{const x=String(p.pos);return x==='GK'?0:/B$|^CB|^LB|^RB|^LWB|^RWB|DEF/.test(x)?1:/M$|^CM|^CDM|^CAM|^LM|^RM|MID/.test(x)?2:3};
