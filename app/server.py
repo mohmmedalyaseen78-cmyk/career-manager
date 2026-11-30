@@ -399,7 +399,12 @@ class Game:
             for x in s.all.values():
                 names[x["p"]["id"]] = x["p"].get("name_ar")
         ev = [dict(e, name=names.get(e["player_id"]), name2=names.get(e["player2_id"]), side=0 if e["club_id"] == ms.S[0].club_id else 1) for e in ms.events[new_from:]]
-        return dict(minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
+        fx = meta.get("fixture") or {}
+        lid = fx.get("league_id") if isinstance(fx, dict) else None
+        comp = None
+        if lid:
+            comp = self.comp_name(lid) or (self.con.execute("SELECT COALESCE(name_ar,name) FROM world.leagues WHERE id=?", (lid,)).fetchone() or [None])[0]
+        return dict(comp=comp, round=fx.get("round") if isinstance(fx, dict) else None, minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
                     sides=[self._side_view(ms, 0), self._side_view(ms, 1)], events=ev, n_events=len(ms.events),
                     max_subs=ms.cfg["max_subs"], formations=list(P.FORMATIONS))
 

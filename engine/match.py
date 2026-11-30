@@ -212,10 +212,13 @@ class MatchSession:
                 gkx = next((x for x in o.on if x["slot"] == "GK"), None)
                 if gkx:
                     gkx["saves"] = gkx.get("saves", 0) + 1
+                self._ev(minute, "save", i, shooter["p"], gkx["p"] if gkx else None)
                 if rng.random() < 0.25:
                     a.stats["corners"] += 1
-        elif rng.random() < 0.3:
-            a.stats["corners"] += 1
+        else:
+            self._ev(minute, "miss", i, shooter["p"])
+            if rng.random() < 0.3:
+                a.stats["corners"] += 1
 
     def _auto_sub(self, i, minute, out_x):
         s = self.S[i]
@@ -315,7 +318,7 @@ class MatchSession:
             if until is not None and self.shown(self.idx + 1) > until:
                 break
             self.step()
-            if stop_on_event and len(self.events) > n0:
+            if stop_on_event and any(e["type"] not in ("miss", "save") for e in self.events[n0:]):
                 break
         return self.events[n0:]
 
