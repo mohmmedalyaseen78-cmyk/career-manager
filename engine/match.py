@@ -455,6 +455,25 @@ class MatchSession:
         self._ev(m, "sub", side, None, inn)
         return "ok"
 
+    def team_talk(self, side, kind):
+        """Pre-match / half-time talk. calm: steadier (less swing), fire: lifts an underdog or a side that is behind, trust: rewards a happy squad."""
+        S = self.S
+        df = self.dayform[side]
+        gap = sum(x["eff"] for x in S[side].on) / max(1, len(S[side].on)) - sum(x["eff"] for x in S[1 - side].on) / max(1, len(S[1 - side].on))
+        behind = S[side].goals < S[1 - side].goals
+        if kind == "calm":
+            df = 1 + (df - 1) * 0.4
+        elif kind == "fire":
+            df *= 1.045 if (gap < 2 or behind) else 0.985
+        elif kind == "trust":
+            mor = sum(x["p"].get("morale", 70) for x in S[side].on) / max(1, len(S[side].on))
+            df *= 1 + (mor - 62) * 0.0012
+        else:
+            return False
+        self.dayform[side] = df
+        self.log.append((self.minute, side, "talk", kind))
+        return True
+
     def set_tactics(self, side, mentality=None, pressing=None, tempo=None, line=None):
         t = self.S[side].tactics
         if line in LINES:

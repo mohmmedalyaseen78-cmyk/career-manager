@@ -445,6 +445,8 @@ class Game:
             r = ms.substitute(side, int(b["out"]), int(b["in"]))
         elif a == "tactics":
             ms.set_tactics(side, b.get("mentality"), b.get("pressing"), b.get("tempo"), b.get("line"))
+        elif a == "talk":
+            ms.team_talk(side, b.get("kind"))
         elif a == "formation":
             r = ms.set_formation(side, b["formation"])
         elif a == "fill":
