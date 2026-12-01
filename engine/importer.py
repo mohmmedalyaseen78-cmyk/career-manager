@@ -27,6 +27,8 @@ from .club_names_ar import AR as AR_CLUBS
 from .stadiums_ar import stadium_of
 from .player_names_ar import AR as AR_PLAYERS
 from .player_pos import KNOWN as POS_KNOWN
+# source ratings the user judged too low for these ESTIMATED players
+OVR_FIX = {"Fermín López": 84, "Rodrigo Hernández": 90}
 MIN_SQUAD = 20  # clubs with fewer real players are topped up with flagged SYNTHETIC fillers (and reported)
 SOURCED_OVR = {"EA_OFFICIAL_BASE_ITEM", "MANUAL_SOURCE_OVERRIDE"}
 
@@ -153,6 +155,7 @@ def import_world(base_csv, out_path, seed=2026, season=SEASON, fill_gaps=True, s
             pid += 1
             prng = random.Random(_h(seed, club, r["player_name"], r.get("player_qid", "")))
             ovr = max(30, min(99, int(float(r["OVR"]))))
+            ovr = OVR_FIX.get(r["player_name"], ovr)
             pos = pos_of[id(r)]
             known = POS_KNOWN.get(r["player_name"])
             if known:

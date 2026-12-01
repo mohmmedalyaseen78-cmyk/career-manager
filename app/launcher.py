@@ -51,7 +51,7 @@ def prepare_world():
     csv_path = find_players_csv()
     os.makedirs(APPDATA, exist_ok=True)
     if csv_path:
-        stamp = f"v5_{os.path.getsize(csv_path)}_{int(os.path.getmtime(csv_path))}"
+        stamp = f"v6_{os.path.getsize(csv_path)}_{int(os.path.getmtime(csv_path))}"
         world = os.path.join(APPDATA, f"world_real_{stamp}.db")
         if not os.path.exists(world):
             log(f"importing {csv_path}")

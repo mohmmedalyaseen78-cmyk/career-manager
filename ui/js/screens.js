@@ -27,10 +27,15 @@ ${S.sub.squad==='dev'?`<div style="padding:0 16px 10px"><button class="btn pri" 
 if($('#pfull',pg))$('#pfull',pg).onclick=()=>CM.fullPlayer(p.id);
 if($('#dvp',pg))$('#dvp',pg).onclick=()=>CM.devPlan(p.id);
 $('#rn',pg).onclick=async()=>{const v=await api('neg/renew',{player_id:p.id});if(!v.error)CM.negotiation(v)}}
-function slotXY(slots){const Y={GK:90,LB:72,RB:72,CB:72,LWB:62,RWB:62,CDM:57,CM:43,LM:43,RM:43,CAM:30,LW:21,RW:21,ST:9};const L=n=>n[0]==='L'&&n!=='LW'||n==='LW'?0:(n[0]==='R'?2:1);
-const fw=slots.filter(s=>s==='ST'||s==='LW'||s==='RW').length;if(fw>=4){Y.LW=Y.RW=Y.ST=11}const mids=slots.filter(s=>s==='LM'||s==='RM'||s==='CM'||s==='CDM').length;if(slots.includes('CAM')&&slots.filter(s=>s==='CAM').length>=2){Y.CAM=29}
-const g={};slots.forEach((s,i)=>{(g[Y[s]||50]=g[Y[s]||50]||[]).push(i)});const out=[];
-Object.entries(g).forEach(([y,ids])=>{ids.sort((a,b)=>L(slots[a])-L(slots[b])||a-b);ids.forEach((i,k)=>out[i]={x:(k+1)*100/(ids.length+1),y:+y})});return out}
+function slotXY(slots){
+// depth (0 = top/opponent goal ... 100 = own goal) per position, exactly as a coach draws it
+const Y={GK:92,CB:77,LB:68,RB:68,CDM:56,CM:43,CAM:31,LM:25,RM:25,LW:17,RW:17,ST:7};
+const WIDE=new Set(['LB','RB','LM','RM','LW','RW']);const out=[];
+const rows={};slots.forEach((s,i)=>{const k=s!=='GK'&&WIDE.has(s)?'w'+Y[s]+s:'c'+Y[s];(rows[k]=rows[k]||[]).push(i)});
+Object.entries(rows).forEach(([k,ids])=>{const wide=k[0]==='w';const s0=slots[ids[0]];const yy=Y[s0];
+if(wide){ids.forEach(i=>out[i]={x:s0[0]==='L'?9:91,y:yy})}
+else{const n=ids.length;const lo=n>=4?20:n===2?35:28,hi=100-lo;ids.forEach((i,j)=>out[i]={x:n===1?50:lo+(hi-lo)*j/(n-1),y:yy})}});
+return out}
 function card(p,extra=''){return `<div class="pc ${p.injury>0||p.status==1?'out':''}" draggable="true" data-p="${p.id}" ${extra}><b class="num pco">${p.ovr}</b><div class="pcn">${E(p.name)}</div><div class="pcm"><span>${p.pos}</span><span class="num">${p.age} س</span></div></div>`}
 function tac(sp){const pr=SQ.prefs,slots=SQ.slots[pr.formation],by=Object.fromEntries(SQ.players.map(p=>[p.id,p]));sp.style.display='grid';sp.style.gridTemplateColumns='220px minmax(0,1fr) 330px';
 let xi=SQ.xi.slice(),bench=SQ.bench.slice();const inUse=new Set([...xi,...bench]);
@@ -41,7 +46,7 @@ sp.innerHTML=`<div class="card tacl" style="padding:14px;overflow:auto"><div cla
 <div class="fld"><label>الإيقاع</label><div class="sl"><input type="range" id="tp" min="0" max="100" value="${pr.tempo}"><span class="num" id="tpv">${pr.tempo}</span></div></div>
 <p class="muted" style="margin-top:10px;line-height:1.7">اسحب أي لاعب من القائمة السفلية أو من الاحتياط وأفلته على مركز في الملعب. إفلات لاعب على لاعب يبدّل بينهما. المصابون والموقوفون لا يُختارون.</p><button class="btn" id="auto" style="margin-top:8px">تشكيلة تلقائية</button>
 <h3 style="padding:14px 0 6px">أسلوب لعب كل مركز</h3>${(()=>{const seen={},cnt={};slots.forEach(s=>cnt[s]=(cnt[s]||0)+1);return slots.map((ps,i)=>{if(ps==='GK')return'';const n=seen[ps]||0;seen[ps]=n+1;const key=ps+':'+n;const lab=(POS[ps]||ps)+(cnt[ps]>1?' '+(n+1):'');return `<div class="fld"><label>${lab}</label><select class="inp rl" data-ps="${key}">${SQ.roles[ps].map(([k,t])=>`<option value="${k}" ${((pr.roles||{})[key]||(pr.roles||{})[ps]||'balanced')===k?'selected':''}>${t}</option>`).join('')}</select></div>`}).join('')})()}</div>
-<div style="display:flex;flex-direction:column;gap:10px;min-height:0"><div class="card" style="padding:10px;flex:1;min-height:0"><div class="pitch2" id="pt">${slots.map((s,i)=>`<div class="sl2" data-i="${i}" style="left:${xy[i].x}%;top:${xy[i].y}%">${by[xi[i]]?card(by[xi[i]]):''}<em>${POS[s]}</em></div>`).join('')}</div></div>
+<div style="display:flex;flex-direction:column;gap:10px;min-height:0"><div class="card" style="padding:10px;flex:1;min-height:0"><div class="pitch2" id="pt">${slots.map((s,i)=>`<div class="sl2 ${by[xi[i]]&&by[xi[i]].pos!==s&&!(by[xi[i]].pos2||[]).includes(s)?'oop':''}" data-i="${i}" style="left:${xy[i].x}%;top:${xy[i].y}%">${by[xi[i]]?card(by[xi[i]]):''}<em>${s}</em></div>`).join('')}</div></div>
 <div class="card" style="padding:6px 8px;flex:none"><div class="muted" style="font-size:12px;padding:0 4px 2px">الاحتياط</div><div class="bn" id="bn">${bench.map(i=>by[i]&&card(by[i])).join('')}</div></div></div>
 <div class="card" style="padding:8px;overflow:auto"><div class="muted" style="font-size:13px;padding:0 4px 6px">كل اللاعبين</div><div class="allp" id="al">${SQ.players.filter(p=>!inUse.has(p.id)).sort((a,b)=>b.ovr-a.ovr).map(p=>card(p)).join('')}</div></div>`;
 $('#mt',pg).value=pr.mentality;$('#ln',pg).value=pr.line||'normal';
