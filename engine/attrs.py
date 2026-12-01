@@ -106,6 +106,32 @@ def ovr_at(attrs, pos):
     return int(round(sum(a * x for a, x in zip(w, attrs)) / _WSUM[pos]))
 
 
+# Playing out of position: ONE distance-based table instead of per-player tweaks.
+# Positions sit on a small map (lateral, depth); the further the slot from the player's own position, the bigger the
+# cut (on top of the attribute-based OVR, which already reflects what the player is actually good at).
+_MAP = dict(GK=(0, 0), CB=(0, 1), LB=(-1, 1.3), RB=(1, 1.3), CDM=(0, 2), CM=(0, 3), LM=(-1, 3), RM=(1, 3),
+            CAM=(0, 4), LW=(-1, 4.3), RW=(1, 4.3), ST=(0, 5))
+
+
+def position_penalty(main, slot):
+    """Fraction of OVR lost when `main` plays at `slot` (0 at own position; CB->RB ~5%, CM->ST ~11%, CB->ST ~29%)."""
+    if main == slot:
+        return 0.0
+    if (main == "GK") != (slot == "GK"):
+        return 0.55
+    (x1, y1), (x2, y2) = _MAP[main], _MAP[slot]
+    dx = abs(x1 - x2) * (0.8 if x1 * x2 < 0 else 1.0)
+    return min(0.45, 0.045 * math.hypot(dx, y1 - y2) ** 1.35)
+
+
+def ovr_in_slot(attrs, main, alts, slot):
+    """OVR of a player at `slot`, counting position familiarity (listed alternative positions only lose a quarter)."""
+    pen = position_penalty(main, slot)
+    if slot in alts:
+        pen *= 0.25
+    return ovr_at(attrs, slot) * (1 - pen)
+
+
 def main_stats(attrs):
     """Six face stats (outfield) derived from sub-attributes."""
     g = lambda n: attrs[IDX[n]]

@@ -26,6 +26,7 @@ SEASON = 2026
 from .club_names_ar import AR as AR_CLUBS
 from .stadiums_ar import stadium_of
 from .player_names_ar import AR as AR_PLAYERS
+from .player_pos import KNOWN as POS_KNOWN
 MIN_SQUAD = 20  # clubs with fewer real players are topped up with flagged SYNTHETIC fillers (and reported)
 SOURCED_OVR = {"EA_OFFICIAL_BASE_ITEM", "MANUAL_SOURCE_OVERRIDE"}
 
@@ -153,12 +154,15 @@ def import_world(base_csv, out_path, seed=2026, season=SEASON, fill_gaps=True, s
             prng = random.Random(_h(seed, club, r["player_name"], r.get("player_qid", "")))
             ovr = max(30, min(99, int(float(r["OVR"]))))
             pos = pos_of[id(r)]
+            known = POS_KNOWN.get(r["player_name"])
+            if known:
+                pos = known[0]
             birth, bq = _birth(r, prng, season)
             age = season - int(birth[:4])
             gap = max(0, int(round((27 - age) * 0.9 + prng.gauss(0, 2)))) if age < 27 else 0
             pot = min(99, ovr + gap)
             attrs, _ = A.generate_attrs(pos, ovr, prng)
-            sec = [p for p in T.ADJ[pos] if A.ovr_at(attrs, p) >= ovr - 4][:2]
+            sec = list(known[1]) if known else [p for p in T.ADJ[pos] if A.ovr_at(attrs, p) >= ovr - 9][:2]
             h, w = T._height_weight(pos, age, prng)
             val = T.market_value(ovr, pot, age)
             status = (r.get("OVR_Status") or "").strip()

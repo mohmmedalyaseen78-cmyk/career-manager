@@ -14,6 +14,7 @@ let busy=0;
 async function api(ep,body,get){const l=$('#loading');busy++;l.classList.add('on');try{const r=await fetch('/api/'+ep,get?{}:{method:'POST',body:JSON.stringify(body||{})});const j=await r.json();if(j&&j.error&&!j.view){toast('⚠ '+j.error,true)}return j}catch(e){toast('تعذّر الاتصال بالمحرك',true);return {error:String(e)}}finally{if(--busy<=0){l.classList.remove('on');busy=0}}}
 const get=ep=>api(ep,null,true);
 function toast(t,bad){if(window.CM&&CM.snd)CM.snd(bad?'err':'ok');const e=$('#toast');e.textContent=t;e.style.borderColor=bad?'var(--bad)':'var(--gold)';e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)}
+const fl=f=>String(f).replace(/^([\d-]+)/,'\u2066$1\u2069');
 function modal(title,html,btns,opts={}){$('#dlg').style.minWidth=(opts.w||520)+'px';$('#dlg').innerHTML=`<h2>${title}</h2><div class="db">${html}</div><div class="df">${(btns||[]).map((b,i)=>`<button class="btn ${b.pri?'pri':''} ${b.sm?'sm':''}" data-b="${i}" ${b.dis?'disabled':''}>${b.t}</button>`).join('')}</div>`;$('#modal').classList.add('on');$$('#dlg .df .btn').forEach(b=>b.onclick=()=>btns[+b.dataset.b].f&&btns[+b.dataset.b].f());const f=$('#dlg input,#dlg select');f&&f.focus()}
 function closeModal(){$('#modal').classList.remove('on')}
 const badge=(n,c='')=>`<i class="bdg bdg-badge-${String(((n||1)%12)+1).padStart(2,'0')} ${c}"></i>`;
@@ -69,7 +70,7 @@ const LVL={low:['bad','ضعيفة'],moderate:['warn','مقبولة'],good:['ok',
 function central(pg){const h=S.home,n=h.next,l=h.last,bd=h.board,lv=LVL[bd.level]||['warn','مقبولة'];
 const tI={injury:'warning',susp:'warning',contract:'contract',offer:'handshake',job:'flag',season:'star'};
 const hero=h.finished?`<div class="vs"><div class="mid"><div class="big">انتهى الموسم ${h.season}</div><span>راجع إنجازات ناديك وابدأ الموسم الجديد</span></div></div><div class="act"><button class="btn pri" id="endS">${ic('star')}إنهاء الموسم وعرض الإنجازات</button></div>`:
-`<div class="vs"><div class="t">${badge(h.club.id,'b72')}<b>${E(h.club.name)}</b><span>أنت</span></div><div class="mid"><div class="big">ضد</div><span>${D(n.date)}</span><span>${n.home?'على أرضك':'خارج أرضك'}</span></div><div class="t">${badge(n.opp,'b72')}<b>${E(n.opp_name)}</b><span>المركز ${n.opp_pos??'—'}</span></div></div>
+`<div class="vs"><div class="t">${badge(h.club.id,'b72')}<b>${E(h.club.name)}</b><span>أنت</span></div><div class="mid"><div class="big">ضد</div><span>${D(n.date)}</span><span>${n.home?'على أرضك':'خارج أرضك'}</span>${n.derby?`<span class="derbyb">🔥 ${E(n.derby)}</span>`:''}</div><div class="t">${badge(n.opp,'b72')}<b>${E(n.opp_name)}</b><span>المركز ${n.opp_pos??'—'}</span></div></div>
 <div class="act"><button class="btn pri" id="play">${ic('play')}ابدأ المباراة</button><button class="btn" id="prep">${ic('squad')}التشكيلة والخطة</button><button class="btn" id="sim">${ic('next')}محاكاة سريعة</button></div>`;
 pg.innerHTML=`<div class="grid-c"><div class="hero"><div class="in"><div class="lbl">${h.finished?'نهاية الموسم':`المباراة القادمة · ${E(n.comp||h.club.league)} · الجولة <span class="num">${n.round}</span>${n.venue?' · 🏟 '+E(n.venue):''}`}</div>${hero}</div></div>
 <div class="right-col"><div class="card"><div class="ch"><h3>مهامك</h3><span class="pill gold num">${h.tasks.length}</span></div><ul class="tasklist">${h.tasks.slice(0,4).map((t,i)=>`<li><button class="task p${t.prio}" data-i="${i}">${ic(tI[t.kind]||'info')}<span class="t">${E(t.text)}</span>${ic('chevron-left')}</button></li>`).join('')||'<li class="muted" style="padding:10px">لا مهام عاجلة.</li>'}</ul></div>
@@ -104,5 +105,5 @@ if(tag==='INPUT'||tag==='SELECT'){if(e.key==='Escape')e.target.blur();return}
 if($('#game').classList.contains('on')){if(/^[1-6]$/.test(e.key))setTab(TABS[+e.key-1][0]);if(e.key==='/'){const q=$('#q');if(q){e.preventDefault();q.focus()}}}});
 window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/bye','{}')}catch(_){}});
 async function init(){S.boot=await get('boot');if(S.boot.error)return;go('start');renderStart()}
-return {seasonScreen,S,$,$$,E,M,ic,POS,GRP,ROLE,D,api,get,toast,modal,closeModal,badge,sil,ovrC,statusIcons,subs,go,render,refresh,setTab,init,OBJ,quickDay,showAchievement,seasonEnd};
+return {fl,seasonScreen,S,$,$$,E,M,ic,POS,GRP,ROLE,D,api,get,toast,modal,closeModal,badge,sil,ovrC,statusIcons,subs,go,render,refresh,setTab,init,OBJ,quickDay,showAchievement,seasonEnd};
 })();

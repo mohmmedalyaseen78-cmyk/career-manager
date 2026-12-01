@@ -13,6 +13,8 @@ if getattr(sys, "frozen", False):
     ROOT = getattr(sys, "_MEIPASS", ROOT)
 sys.path.insert(0, ROOT)
 from engine.stadiums_ar import stadium_of
+from engine.derbies import derby_name
+from engine import devplan as DV
 from engine import attrs as A, comps, db, jobs as J, manager as M, negotiation as N, play as P, season as S  # noqa: E402
 from engine.career import CareerManager  # noqa: E402
 
@@ -143,6 +145,14 @@ class Game:
         tb = S.table(self.con, season, lid)
         if tb and tb[0]["p"] > 0:
             n.append(dict(kind="ترتيب", title=f"{self.cname(tb[0]['club_id'])} في الصدارة", line=f"{tb[0]['pts']} نقطة بعد {tb[0]['p']} مباراة"))
+        bc = J.board_confidence(self.con)
+        if bc["played"] >= 5 and bc["value"] < 35:
+            n.insert(0, dict(kind="الإدارة", title="الإدارة قلقة من النتائج", line="إن استمر الوضع ستُخفَّض ميزانية الانتقالات نهاية الموسم"))
+        elif bc["played"] >= 5 and bc["value"] >= 80:
+            n.insert(0, dict(kind="الإدارة", title="الإدارة راضية جداً عن عملك", line="مكافأة مالية تنتظرك نهاية الموسم"))
+        unhappy = [p for p in db.squad(self.con, user) if p["morale"] < 42][:2]
+        for p in unhappy:
+            n.insert(0, dict(kind="غرفة الملابس", title=f"{p['name_ar'] if p.get('name_ar') else p['name']} غير سعيد", line="معنوياته منخفضة؛ أشركه أو حدّثه عن خططك — الروح تؤثر على أدائه"))
         for o in J.pending_offers(self.con):
             n.append(dict(kind="مدربون", title=f"{o['payload']['club']['name']} يرغب بالتعاقد معك", line="راجع العروض في مكتب النادي"))
         return n
@@ -161,7 +171,7 @@ class Game:
         nxt = None
         if fx:
             opp = fx["away_id"] if fx["home_id"] == user else fx["home_id"]
-            nxt = dict(venue=self.venue(fx["home_id"]), comp=self.comp_name(fx["league_id"]), id=fx["id"], date=fx["date"], round=fx["round"], home=fx["home_id"] == user, opp=opp, opp_name=self.cname(opp),
+            nxt = dict(venue=self.venue(fx["home_id"]), comp=self.comp_name(fx["league_id"]), id=fx["id"], date=fx["date"], round=fx["round"], home=fx["home_id"] == user, opp=opp, opp_name=self.cname(opp), derby=derby_name(c, user, opp),
                        opp_pos=next((i + 1 for i, r in enumerate(tbl) if r["club_id"] == opp), None))
         last = c.execute("SELECT f.*,r.hg,r.ag FROM fixtures f JOIN results r ON r.fixture_id=f.id WHERE (f.home_id=? OR f.away_id=?) "
                          "ORDER BY f.date DESC LIMIT 1", (user, user)).fetchone()
@@ -409,7 +419,7 @@ class Game:
         comp = None
         if lid:
             comp = self.comp_name(lid) or (self.con.execute("SELECT COALESCE(name_ar,name) FROM world.leagues WHERE id=?", (lid,)).fetchone() or [None])[0]
-        return dict(venue=self.venue(ms.S[0].club_id), comp=comp, round=fx.get("round") if isinstance(fx, dict) else None, minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
+        return dict(derby=meta.get("derby"), style=ms.style, venue=self.venue(ms.S[0].club_id), comp=comp, round=fx.get("round") if isinstance(fx, dict) else None, minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
                     sides=[self._side_view(ms, 0), self._side_view(ms, 1)], events=ev, n_events=len(ms.events),
                     max_subs=ms.cfg["max_subs"], formations=list(P.FORMATIONS))
 
@@ -434,7 +444,7 @@ class Game:
         if a == "sub":
             r = ms.substitute(side, int(b["out"]), int(b["in"]))
         elif a == "tactics":
-            ms.set_tactics(side, b.get("mentality"), b.get("pressing"), b.get("tempo"))
+            ms.set_tactics(side, b.get("mentality"), b.get("pressing"), b.get("tempo"), b.get("line"))
         elif a == "formation":
             r = ms.set_formation(side, b["formation"])
         elif a == "fill":
@@ -523,6 +533,36 @@ class Game:
             r = J.accept_offer(self.con, oid)
             self.cm.autosave(self.con, backup=True)
             return dict(ok=True, home=self.home(), **r)
+
+    def presets(self, b):
+        try:
+            a = (b or {}).get("act", "list")
+            if a == "save":
+                P.save_preset(self.con, b.get("name"), b.get("id"))
+            elif a == "apply":
+                P.apply_preset(self.con, int(b["id"]))
+            elif a == "delete":
+                P.delete_preset(self.con, int(b["id"]))
+            elif a == "default":
+                P.default_preset(self.con, int(b["id"]))
+            return dict(presets=P.get_presets(self.con), prefs=P.get_prefs(self.con))
+        except ValueError as e:
+            return dict(error=str(e))
+
+    def dev_player(self, pid):
+        return DV.info_for(self.con, pid)
+
+    def dev_plan(self, b):
+        try:
+            return DV.set_plan(self.con, int(b["player_id"]), b.get("plan"), b.get("intensity"))
+        except ValueError as e:
+            return dict(error=str(e))
+
+    def dev_period(self, b):
+        try:
+            return dict(period=DV.set_period(self.con, b["weeks"]))
+        except ValueError as e:
+            return dict(error=str(e))
 
     def plan(self, b):
         P.set_plan(self.con, int(b["pid"]), b.get("group"))
@@ -670,7 +710,7 @@ def route(g, ep, q, b):
         "match/advance": lambda: g.match_advance(b), "match/act": lambda: g.match_act(b), "match/commit": lambda: g.match_commit(),
         "season/end": lambda: g.season_end(), "archive": lambda: g.archive(),
         "offers": lambda: g.offers(), "offer/act": lambda: g.offer_act(int(b["id"]), b["act"]),
-        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
+        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "presets": lambda: g.presets(b), "dev/overview": lambda: DV.overview(g.con), "dev/player": lambda: g.dev_player(int(b["id"])), "dev/plan": lambda: g.dev_plan(b), "dev/period": lambda: g.dev_period(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
         "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()),
     }
     if ep not in table:

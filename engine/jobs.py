@@ -85,7 +85,7 @@ def board_objectives(con, club_id):
 
 
 def board_confidence(con, club_id=None):
-    """INDICATOR ONLY. 0..100 and one of low/moderate/good/excellent. Has no consequence anywhere."""
+    """0..100 and one of low/moderate/good/excellent. Consequences: budget bonus/cut at season end + warnings. NEVER dismissal."""
     info = _info(con)
     cid = info["club_id"] if club_id is None else club_id
     obj = board_objectives(con, cid)
@@ -94,6 +94,11 @@ def board_confidence(con, club_id=None):
         val = 60.0
     else:
         val = 60.0 + (obj["target_position"] - cs["position"]) * 3.0
+        rows = con.execute("SELECT f.home_id,r.hg,r.ag FROM fixtures f JOIN results r ON r.fixture_id=f.id WHERE (f.home_id=? OR f.away_id=?) "
+                           "ORDER BY f.date DESC,f.id DESC LIMIT 5", (cid, cid)).fetchall()
+        pts = sum(3 if (r[1] > r[2]) == (r[0] == cid) and r[1] != r[2] else 1 if r[1] == r[2] else 0 for r in rows)
+        if rows:
+            val += (pts / len(rows) - 1.4) * 9          # recent run of results moves the board's mood quickly
     val = _clamp(val, 5, 95)
     level = LEVELS[0 if val < 30 else 1 if val < 55 else 2 if val < 78 else 3]
     return dict(value=round(val), level=level, objective=obj, position=cs["position"], played=cs["played"])

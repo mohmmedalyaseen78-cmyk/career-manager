@@ -8,7 +8,7 @@ from . import talents as T
 from .match import FORMATIONS, MatchSession, auto_lineup, available
 from .names_ar import pick_unique_name  # noqa: F401
 
-DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, xi=[], bench=[], roles={})
+DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, line="normal", xi=[], bench=[], roles={})
 
 
 ROLES = {  # position -> [(key, Arabic label)] ; first is the default
@@ -98,10 +98,12 @@ def set_prefs(con, **kw):
             raise ValueError("bad formation")
         if k == "mentality" and v not in ("defensive", "balanced", "attacking"):
             raise ValueError("bad mentality")
+        if k == "line" and v not in ("low", "normal", "high"):
+            raise ValueError("bad line")
         if k in ("pressing", "tempo"):
             v = max(0, min(100, int(v)))
         if k == "roles":
-            v = {pos: r for pos, r in (v or {}).items() if pos in ROLES and r in {x[0] for x in ROLES[pos]}}
+            v = {k: r for k, r in (v or {}).items() if k.split(":")[0] in ROLES and r in {x[0] for x in ROLES[k.split(":")[0]]}}
         if k in DEFAULT_PREFS:
             p[k] = v
     s["prefs"] = p
@@ -121,9 +123,80 @@ def put_setting(con, key, value):
         con.execute("UPDATE career_info SET settings=?", (json.dumps(s, ensure_ascii=False),))
 
 
+def slot_keys(slots):
+    """Per-slot role keys: 'LB:0', 'CB:0', 'CB:1', 'CM:0', 'CM:1' ... so each slot can get its own role."""
+    seen, out = {}, []
+    for s in slots:
+        out.append(f"{s}:{seen.get(s, 0)}")
+        seen[s] = seen.get(s, 0) + 1
+    return out
+
+
+PRESET_KEYS = ("formation", "mentality", "pressing", "tempo", "line", "xi", "bench", "roles")
+
+
+def get_presets(con):
+    pr = get_setting(con, "presets", None)
+    if pr is None:
+        pr = [dict(id=1, name="الأساسية 4-3-3", default=True, data=dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, line="normal", xi=[], bench=[], roles={})),
+              dict(id=2, name="هجومية 4-2-4", default=False, data=dict(formation="4-2-4", mentality="attacking", pressing=65, tempo=62, line="high", xi=[], bench=[], roles={})),
+              dict(id=3, name="دفاعية 4-1-4-1", default=False, data=dict(formation="4-1-4-1", mentality="defensive", pressing=40, tempo=44, line="low", xi=[], bench=[], roles={}))]
+        put_setting(con, "presets", pr)
+    return pr
+
+
+def save_preset(con, name, pid=None):
+    """Store the CURRENT tactics (formation, mentality, line, pressing, tempo, XI, bench, per-slot roles) as a named preset."""
+    name = (name or "").strip()[:30]
+    if not name:
+        raise ValueError("اكتب اسماً للخطة")
+    cur = get_prefs(con)
+    pr = get_presets(con)
+    snap = {k: cur.get(k) for k in PRESET_KEYS}
+    for p in pr:
+        if (pid and p["id"] == pid) or (not pid and p["name"] == name):
+            p.update(name=name, data=snap)
+            put_setting(con, "presets", pr)
+            return pr
+    if len(pr) >= 12:
+        raise ValueError("الحد الأقصى 12 خطة محفوظة")
+    nid = max([p["id"] for p in pr] + [0]) + 1
+    pr.append(dict(id=nid, name=name, data=snap, default=False))
+    put_setting(con, "presets", pr)
+    return pr
+
+
+def apply_preset(con, pid):
+    pr = get_presets(con)
+    p = next((x for x in pr if x["id"] == pid), None)
+    if not p:
+        raise ValueError("الخطة غير موجودة")
+    set_prefs(con, **{k: v for k, v in p["data"].items() if v is not None})
+    return get_prefs(con)
+
+
+def delete_preset(con, pid):
+    pr = [x for x in get_presets(con) if x["id"] != pid]
+    put_setting(con, "presets", pr)
+    return pr
+
+
+def default_preset(con, pid):
+    pr = get_presets(con)
+    for x in pr:
+        x["default"] = x["id"] == pid
+    put_setting(con, "presets", pr)
+    return pr
+
+
 def _roles(res, prefs):
     roles = prefs.get("roles") or {}
-    return [(sp, _apply_role(p, roles.get(sp))) if roles.get(sp) else (sp, p) for sp, p in res]
+    keys = slot_keys([sp for sp, _ in res])
+    out = []
+    for k, (sp, p) in zip(keys, res):
+        r = roles.get(k) or roles.get(sp)
+        out.append((sp, _apply_role(p, r)) if r else (sp, p))
+    return out
 
 
 def user_side(squad, prefs):
@@ -151,7 +224,7 @@ def user_side(squad, prefs):
     for i in sorted(range(11), key=lambda k: slots[k] != "GK"):
         sp = slots[i]
         pool = [p for p in left if (sp == "GK") == (p["pos"] == "GK")] or left
-        best = max(pool, key=lambda p: A.ovr_at(p["attrs"], sp) - (0 if p["pos"] == sp or sp in p["pos2"].split(",") else 2))
+        best = max(pool, key=lambda p: A.ovr_in_slot(p["attrs"], p["pos"], p["pos2"].split(","), sp))
         res[i] = (sp, best)
         left.remove(best)
     res = _roles(res, prefs)
@@ -161,7 +234,7 @@ def user_side(squad, prefs):
 
 
 def tactics_of(prefs):
-    return dict(mentality=prefs["mentality"], pressing=prefs["pressing"], tempo=prefs["tempo"])
+    return dict(mentality=prefs["mentality"], pressing=prefs["pressing"], tempo=prefs["tempo"], line=prefs.get("line", "normal"))
 
 
 def next_user_fixture(con):
@@ -189,7 +262,10 @@ def start_live(con):
     H = dict(club_id=fx["home_id"], lineup=hl, bench=hb, tactics=tactics_of(prefs) if fx["home_id"] == user else None)
     A_ = dict(club_id=fx["away_id"], lineup=al, bench=ab, tactics=tactics_of(prefs) if fx["away_id"] == user else None)
     side = 0 if fx["home_id"] == user else 1
-    return MatchSession(H, A_, seed, auto=(side != 0, side != 1)), dict(fixture=dict(fx), side=side)
+    from .derbies import derby_name
+    dn = derby_name(con, fx["home_id"], fx["away_id"])
+    ms = MatchSession(H, A_, seed, settings=dict(variance=1.35) if dn else None, auto=(side != 0, side != 1))
+    return ms, dict(fixture=dict(fx), side=side, derby=dn)
 
 
 def finish_day(con, fixture_id, res):
@@ -237,9 +313,12 @@ def offseason(con, on_rows):
             cq += {"low": -0.08, "normal": 0.0, "high": 0.10}[tr["intensity"]] + (0.10 if tr["focus"] == "youth" and age <= 21 else 0)
         ovr = T.season_development(r["ovr"], r["potential"], age, r["growth"] or 1, share, avg, min(0.95, cq), r["morale"], r["injury_days"], 0.8, rng)
         pot = max(ovr, T.update_potential(r["ovr"], r["potential"], age, share, rng))
+        if r["club_id"] == user:
+            ovr = r["ovr"]                       # the user's squad develops week by week (devplan), not once a year
+            pot = max(ovr, pot)
         d = ovr - r["ovr"]
         at = r["attrs"]
-        plan = plans.get(str(r["id"])) if r["club_id"] == user else None
+        plan = None
         if plan and age <= 31 and ovr < pot_cap(r):
             ovr += 1
             d += 1
@@ -297,6 +376,8 @@ def end_of_season(con):
     purge_injuries(con, con.execute("SELECT season FROM career_info").fetchone()[0])
     comps.ensure_season(con)
     J.season_reputation_update(con)
+    from . import devplan
+    devplan.process(con)
     return dict(new_season=ns, **rep)
 
 
@@ -335,6 +416,13 @@ def post_day(con, summary):
         mine, theirs = (hg, ag) if u["home"] == user else (ag, hg)
         won, lost = mine > theirs, mine < theirs
     sq = db.squad(con, user)
+    top = {p["id"] for p in sorted(sq, key=lambda p: -p["ovr"])[:14]}
+    swing = 0
+    if u:
+        from .derbies import derby_name
+        fxr = con.execute("SELECT home_id,away_id FROM fixtures WHERE id=?", (u["fixture_id"],)).fetchone()
+        if fxr and derby_name(con, fxr[0], fxr[1]):
+            swing = 3 if won else -3 if lost else 0
     con.execute("CREATE TABLE IF NOT EXISTS inj_log(season INTEGER, player_id INTEGER, date TEXT, days INTEGER, cause TEXT)")
     with con:
         for p in sq:
@@ -352,6 +440,9 @@ def post_day(con, summary):
                 mor = min(95, mor + 3 if pid in played else mor + 1)
             elif lost:
                 mor = max(25, mor - 3 if pid in played else mor - 1)
+            mor = max(20, min(95, mor + swing))
+            if u and pid not in played and pid in top and inj == 0 and p["status"] == 0:
+                mor = max(20, mor - 2)            # a good player left out feels it
             tr = get_training(con)
             if pid not in played:
                 fit = min(100, fit + {"fitness": 6, "balanced": 2}.get(tr["focus"], 2) - {"low": -3, "normal": 0, "high": 4}[tr["intensity"]])
@@ -370,6 +461,8 @@ def post_day(con, summary):
             if (inj, fit, form, mor, stat) != (p["injury_days"], p["fitness"], p["form"], p["morale"], p["status"]):
                 set_state(con, pid, injury_days=inj, fitness=fit, form=form, morale=mor, status=stat)
     N.settle_due_payments(con)
+    from . import devplan
+    devplan.process(con)
 
 
 # ---------------------------------------------------------------- transfer window, incoming offers, training, scouting
@@ -543,9 +636,15 @@ def apply_rewards(con, goals, champion=False, cup_won=False, euro_won=False):
         if ok:
             money += m; rep += r
             items.append(dict(label=label, money=m, rep=r))
+    from . import jobs as J
+    bc = J.board_confidence(con)
+    if bc["value"] >= 78:
+        money += 4_000_000; items.append(dict(label="رضا الإدارة: دعم إضافي لميزانية الانتقالات", money=4_000_000, rep=0))
+    elif bc["value"] < 30:
+        money -= 4_000_000; items.append(dict(label="استياء الإدارة: خُفّضت ميزانية الانتقالات", money=-4_000_000, rep=0))
     if money:
         f = N.get_finance(con, user)
-        N._set_finance(con, user, f["transfer_budget"] + money)
+        N._set_finance(con, user, max(0, f["transfer_budget"] + money))
     if rep:
         M.add_reputation(con, rep)
     ach = get_setting(con, "achievements", []) or []

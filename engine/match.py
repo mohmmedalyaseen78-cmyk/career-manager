@@ -4,19 +4,53 @@ import random
 
 from . import attrs as A
 
-FORMATIONS = {
-    "4-3-3": ["GK", "LB", "CB", "CB", "RB", "CDM", "CM", "CM", "LW", "ST", "RW"],
-    "4-4-2": ["GK", "LB", "CB", "CB", "RB", "LM", "CM", "CM", "RM", "ST", "ST"],
-    "4-2-3-1": ["GK", "LB", "CB", "CB", "RB", "CDM", "CDM", "LW", "CAM", "RW", "ST"],
-    "3-5-2": ["GK", "CB", "CB", "CB", "LM", "CM", "CDM", "CM", "RM", "ST", "ST"],
-    "4-1-4-1": ["GK", "LB", "CB", "CB", "RB", "CDM", "LM", "CM", "CM", "RM", "ST"],
-    "3-4-3": ["GK", "CB", "CB", "CB", "LM", "CM", "CM", "RM", "LW", "ST", "RW"],
-}
+FORMATIONS = {}
+
+
+def _f(name, back, mid, att):
+    FORMATIONS[name] = ["GK"] + back + mid + att
+
+
+_B4, _B3, _B5 = ["LB", "CB", "CB", "RB"], ["CB", "CB", "CB"], ["LB", "CB", "CB", "CB", "RB"]
+_f("4-3-3", _B4, ["CDM", "CM", "CM"], ["LW", "ST", "RW"])
+_f("4-3-3 هجومي", _B4, ["CM", "CM", "CAM"], ["LW", "ST", "RW"])
+_f("4-3-3 ارتكاز مزدوج", _B4, ["CDM", "CDM", "CM"], ["LW", "ST", "RW"])
+_f("4-3-3 وسط ثلاثي", _B4, ["CM", "CM", "CM"], ["LW", "ST", "RW"])
+_f("4-3-3 مهاجم وهمي", _B4, ["CM", "CM", "CM"], ["LW", "CAM", "RW"])
+_f("4-4-2", _B4, ["LM", "CM", "CM", "RM"], ["ST", "ST"])
+_f("4-4-2 دفاعي", _B4, ["LM", "CDM", "CM", "RM"], ["ST", "ST"])
+_f("4-1-2-1-2 معيّن", _B4, ["CDM", "CM", "CM", "CAM"], ["ST", "ST"])
+_f("4-2-3-1", _B4, ["CDM", "CDM", "LW", "CAM", "RW"], ["ST"])
+_f("4-2-3-1 عريض", _B4, ["CDM", "CDM", "LM", "CAM", "RM"], ["ST"])
+_f("4-2-2-2", _B4, ["CDM", "CDM", "CAM", "CAM"], ["ST", "ST"])
+_f("4-2-4", _B4, ["CM", "CM"], ["LW", "ST", "ST", "RW"])
+_f("4-1-4-1", _B4, ["CDM", "LM", "CM", "CM", "RM"], ["ST"])
+_f("4-1-3-2", _B4, ["CDM", "LM", "CM", "RM"], ["ST", "ST"])
+_f("4-5-1", _B4, ["LM", "CM", "CDM", "CM", "RM"], ["ST"])
+_f("4-3-2-1 شجرة", _B4, ["CM", "CM", "CM", "CAM", "CAM"], ["ST"])
+_f("4-4-1-1", _B4, ["LM", "CM", "CM", "RM", "CAM"], ["ST"])
+_f("4-3-1-2", _B4, ["CM", "CM", "CM", "CAM"], ["ST", "ST"])
+_f("4-1-2-3", _B4, ["CDM", "CM", "CM"], ["LW", "ST", "RW"])
+_f("3-5-2", _B3, ["LM", "CM", "CDM", "CM", "RM"], ["ST", "ST"])
+_f("3-5-2 هجومي", _B3, ["LM", "CM", "CAM", "CM", "RM"], ["ST", "ST"])
+_f("3-4-3", _B3, ["LM", "CM", "CM", "RM"], ["LW", "ST", "RW"])
+_f("3-4-1-2", _B3, ["LM", "CM", "CM", "RM", "CAM"], ["ST", "ST"])
+_f("3-4-2-1", _B3, ["LM", "CM", "CM", "RM", "CAM", "CAM"], ["ST"])
+_f("3-1-4-2", _B3, ["CDM", "LM", "CM", "CM", "RM"], ["ST", "ST"])
+_f("3-5-1-1", _B3, ["LM", "CM", "CDM", "CM", "RM", "CAM"], ["ST"])
+_f("3-2-4-1", _B3, ["CDM", "CDM", "LM", "CAM", "CAM", "RM"], ["ST"])
+_f("5-3-2", _B5, ["CM", "CDM", "CM"], ["ST", "ST"])
+_f("5-4-1", _B5, ["LM", "CM", "CM", "RM"], ["ST"])
+_f("5-2-3", _B5, ["CM", "CM"], ["LW", "ST", "RW"])
+_f("5-2-1-2", _B5, ["CM", "CM", "CAM"], ["ST", "ST"])
+_f("5-3-2 هجومي", _B5, ["CM", "CAM", "CM"], ["ST", "ST"])
+_f("5-4-1 معيّن", _B5, ["CDM", "LM", "RM", "CAM"], ["ST"])
 ATT_W = dict(ST=1.0, LW=.85, RW=.85, CAM=.75, LM=.65, RM=.65, CM=.45, CDM=.2, LB=.3, RB=.3, CB=.05, GK=0)
 DEF_W = dict(CB=1.0, CDM=.85, LB=.7, RB=.7, CM=.5, LM=.3, RM=.3, CAM=.25, LW=.15, RW=.15, ST=.05, GK=1.4)
 MID_W = dict(CM=1.0, CDM=.9, CAM=.9, LM=.6, RM=.6, LW=.3, RW=.3, LB=.2, RB=.2, ST=.15, CB=.1, GK=0)
 GROUP = dict(GK="G", CB="D", LB="D", RB="D", CDM="M", CM="M", CAM="M", LM="M", RM="M", LW="F", RW="F", ST="F")
-DEFAULT_TACTICS = dict(mentality="balanced", pressing=50, tempo=50)
+DEFAULT_TACTICS = dict(mentality="balanced", pressing=50, tempo=50, line="normal")
+LINES = ("low", "normal", "high")
 MAX_SUBS = 5
 
 
@@ -47,8 +81,7 @@ def auto_lineup(squad, formation="4-3-3"):
         for p in pool:
             if p["id"] in used:
                 continue
-            s = A.ovr_at(p["attrs"], sp) - (25 if (sp == "GK") != (p["pos"] == "GK") else 0) \
-                - (0 if p["pos"] == sp or sp in p["pos2"].split(",") else 2) + p["fitness"] / 100.0
+            s = A.ovr_in_slot(p["attrs"], p["pos"], p["pos2"].split(","), sp) + p["fitness"] / 100.0
             if s > bs:
                 best, bs = p, s
         used.add(best["id"])
@@ -58,7 +91,7 @@ def auto_lineup(squad, formation="4-3-3"):
 
 
 def _eff(p, slot):
-    return (A.ovr_at(p["attrs"], slot) * (0.92 + 0.08 * p["fitness"] / 100.0)
+    return (A.ovr_in_slot(p["attrs"], p["pos"], (p.get("pos2") or "").split(","), slot) * (0.92 + 0.08 * p["fitness"] / 100.0)
             + (p["form"] - 70) * 0.04 + (p["morale"] - 70) * 0.02)
 
 
@@ -75,6 +108,9 @@ def ratings(on_pitch, tactics):
     att += adj[0]
     dfn += adj[1]
     mid += (tactics.get("pressing", 50) - 50) * 0.03 + (tactics.get("tempo", 50) - 50) * 0.01
+    ln = tactics.get("line", "normal")
+    mid += {"high": 1.5, "low": -1.5}.get(ln, 0)     # high line squeezes the midfield, low line concedes it
+    dfn += {"high": -0.8, "low": 1.2}.get(ln, 0)
     gk = next((x["eff"] for x in on_pitch if x["slot"] == "GK"), 40)
     return att, mid, dfn, gk
 
@@ -148,6 +184,39 @@ class MatchSession:
         self.auto = list(auto)  # AI-controlled sides make planned subs / tactical shifts
         self._start = {p["id"] for _, p in home["lineup"]} | {p["id"] for _, p in away["lineup"]}
         self._res = None
+        var = self.cfg.get("variance", 1.0)
+        self.dayform = [math.exp(self.rng.gauss(0, 0.10 * var)) for _ in (0, 1)]   # every team has good and bad days
+        self.openness = math.exp(self.rng.gauss(0, 0.13 * var))                    # some matches are open, some are cagey
+        self.style = [None, None]
+        ovr = [sum(x["eff"] for x in s_.on) / max(1, len(s_.on)) for s_ in self.S]
+        for i in (0, 1):
+            if self.auto[i] and not (home if i == 0 else away).get("tactics"):
+                self._ai_setup(i, ovr[i] - ovr[1 - i] + (1.2 if i == 0 else -1.2) + self.rng.gauss(0, 2.0))
+        self._pace = [self._pace_of(s_) for s_ in self.S]
+
+    @staticmethod
+    def _pace_of(side):
+        att = [x for x in side.on if GROUP.get(x["slot"]) in ("F", "M") and x["slot"] not in ("CDM",)] or side.on
+        v = [(x["p"]["attrs"][A.IDX["sprint_speed"]] + x["p"]["attrs"][A.IDX["acceleration"]]) / 2 for x in att]
+        return sum(v) / max(1, len(v))
+
+    def _ai_setup(self, i, d):
+        t = self.S[i].tactics
+        if d <= -5:      # clear underdog: sit deep, press little, break fast
+            t.update(mentality="defensive", line="low", pressing=38, tempo=46)
+            self.style[i] = "يلعب بدفاع منخفض وهجمات مرتدة"
+        elif d >= 5:     # clear favourite: take the initiative
+            t.update(mentality="attacking", line="high", pressing=64, tempo=58)
+            self.style[i] = "يضغط عالياً ويبادر بالهجوم"
+        elif d <= -2:
+            t.update(mentality="defensive", line="normal", pressing=45, tempo=50)
+            self.style[i] = "حذر ويعتمد على التنظيم"
+        elif d >= 2:
+            t.update(mentality="attacking", line="normal", pressing=55, tempo=54)
+            self.style[i] = "يميل للهجوم"
+        else:
+            self.style[i] = "متوازن"
+        self.S[i].dirty = True
 
     # ---- state
     def shown(self, idx):
@@ -172,6 +241,13 @@ class MatchSession:
         self.events.append(dict(minute=minute, type=typ, club_id=self.S[side].club_id,
                                 player_id=p1["id"] if p1 else None, player2_id=p2["id"] if p2 else None))
 
+    def _tired(self, side, minute):
+        if minute <= 55:
+            return 0.0
+        t = side.tactics
+        pts = (minute - 55) / 35.0 * (2.0 + 0.08 * max(0, t["pressing"] - 50) + 0.05 * max(0, t["tempo"] - 50))
+        return pts
+
     # ---- simulation
     def _shot(self, minute, i, forced_pen=False):
         rng, a, o = self.rng, self.S[i], self.S[1 - i]
@@ -193,7 +269,12 @@ class MatchSession:
             return
         p_ot = min(0.5, max(0.2, 0.34 + (fin - 60) / 400))
         p_goal_ot = 0.30 * math.exp((shooter["eff"] - ogk) / 55) * math.exp((att - odfn) / 120)
-        p_goal_ot = min(0.7, max(0.08, p_goal_ot))
+        q = 1.0
+        if o.tactics["mentality"] == "defensive":
+            q *= 0.93
+        if o.tactics.get("line") == "high":
+            q *= 1.07 + max(0.0, (self._pace[i] - 62) * 0.004)
+        p_goal_ot = min(0.7, max(0.08, p_goal_ot * q))
         a.stats["xg"] += p_ot * p_goal_ot
         if rng.random() < p_ot:
             a.stats["on_target"] += 1
@@ -229,7 +310,7 @@ class MatchSession:
                 ([b for b in s.bench if available(b) and b["pos"] != "GK"] if g != "G" else [])
         if not cands:
             return False
-        inn = max(cands, key=lambda b: A.ovr_at(b["attrs"], out_x["slot"]))
+        inn = max(cands, key=lambda b: A.ovr_in_slot(b["attrs"], b["pos"], (b.get("pos2") or "").split(","), out_x["slot"]))
         return self._do_sub(i, minute, out_x, inn)
 
     def _do_sub(self, i, minute, out_x, inn):
@@ -252,10 +333,24 @@ class MatchSession:
                 continue
             att, mid, dfn, gk = a.r()
             oatt, omid, odfn, ogk = o.r()
-            lam = 15.0 * math.exp((att - odfn) / 38 + (mid - omid) / 60) * (cfg["home_adv"] if i == 0 else 1.0)
+            tired = self._tired(a, minute)
+            lam = 15.0 * math.exp((att - tired - odfn) / 38 + (mid - tired * 0.6 - omid) / 60) * (cfg["home_adv"] if i == 0 else 1.0)
+            lam *= self.dayform[i] * self.openness * math.exp(0.005 * (a.tactics["tempo"] + o.tactics["tempo"] - 100))
+            lam *= {"attacking": 1.07, "defensive": 0.93}.get(a.tactics["mentality"], 1.0)   # own intent: more / fewer attempts
+            if o.tactics["mentality"] == "defensive":
+                lam *= 0.90          # a deep block is hard to break down
+            elif o.tactics["mentality"] == "attacking":
+                lam *= 1.08          # an open opponent leaves space
+            if o.tactics.get("line") == "high":
+                lam *= 1.05 + max(0.0, (self._pace[i] - 62) * 0.006)   # space behind the line, punished by pace
+            elif o.tactics.get("line") == "low":
+                lam *= 0.94
+            lam *= 1 + 0.0016 * (a.tactics["pressing"] - 50) - 0.0009 * (o.tactics["pressing"] - 50)
             deficit = o.goals - a.goals
             if minute > 60 and deficit > 0:
                 lam *= 1 + 0.06 * min(deficit, 3)
+            elif minute > 65 and deficit < 0:
+                lam *= 0.88          # protecting a lead
             if rng.random() < lam / self.total:
                 self._shot(shown, i)
         for i in (0, 1):
@@ -301,13 +396,16 @@ class MatchSession:
                 tired = sorted([x for x in a.on if x["slot"] != "GK"], key=lambda x: x["p"]["fitness"])
                 if tired and a.subs < cfg["max_subs"] and rng.random() < 0.85:
                     self._auto_sub(i, shown, tired[0])
-        # AI tactical adaptation (same rules the user's interventions compete against)
-        if minute in (self.h1 + 25, self.h1 + 35):
+        # AI tactical adaptation: chase the game when behind, protect a lead late (the same rules the user competes against)
+        if minute in (self.h1 + 12, self.h1 + 27, self.h1 + 38):
             for i in (0, 1):
                 if self.auto[i]:
                     d = S[1 - i].goals - S[i].goals
-                    S[i].tactics["mentality"] = "attacking" if d > 0 else "defensive" if d < -0 and d <= -1 \
-                        else S[i].tactics["mentality"]
+                    t = S[i].tactics
+                    if d > 0:
+                        t.update(mentality="attacking", line="high" if d == 1 else "normal", tempo=min(70, t["tempo"] + 8), pressing=min(75, t["pressing"] + 6))
+                    elif d < 0 and minute >= self.h1 + 27:
+                        t.update(mentality="defensive", line="low", tempo=max(35, t["tempo"] - 8))
                     S[i].dirty = True
 
     def advance(self, until=None, stop_on_event=False):
@@ -357,8 +455,10 @@ class MatchSession:
         self._ev(m, "sub", side, None, inn)
         return "ok"
 
-    def set_tactics(self, side, mentality=None, pressing=None, tempo=None):
+    def set_tactics(self, side, mentality=None, pressing=None, tempo=None, line=None):
         t = self.S[side].tactics
+        if line in LINES:
+            t["line"] = line
         if mentality in ("defensive", "balanced", "attacking"):
             t["mentality"] = mentality
         if pressing is not None:
@@ -386,7 +486,7 @@ class MatchSession:
         for slot in sorted(range(11), key=lambda k: slots[k] != "GK"):
             sp = slots[slot]
             pool = [x for x in free if (sp == "GK") == (x["p"]["pos"] == "GK" or x["slot"] == "GK")] or free
-            best = max(pool, key=lambda x: A.ovr_at(x["p"]["attrs"], sp))
+            best = max(pool, key=lambda x: A.ovr_in_slot(x["p"]["attrs"], x["p"]["pos"], (x["p"].get("pos2") or "").split(","), sp))
             new[id(best)] = sp
             free.remove(best)
         for x in s.on:
@@ -461,6 +561,10 @@ def simulate_fast(sh, sa, rng, home_adv=1.07):
     """Poisson goals from strengths (dicts from team_strength). Cheap; no events."""
     lh = 1.30 * home_adv * math.exp(((sh["att"] - sa["dfn"]) + (sh["mid"] - sa["mid"]) * 0.5) / 38.0)
     la = 1.30 * math.exp(((sa["att"] - sh["dfn"]) + (sa["mid"] - sh["mid"]) * 0.5) / 38.0)
+    # day-form and match-openness noise: the stronger side usually wins, but upsets and cagey draws happen
+    opn = rng.gauss(0, 0.13)
+    lh *= math.exp(rng.gauss(0, 0.15) + opn - 0.02)
+    la *= math.exp(rng.gauss(0, 0.15) + opn - 0.02)
     return poisson(rng, min(lh, 6)), poisson(rng, min(la, 6))
 
 
