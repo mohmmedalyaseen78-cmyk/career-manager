@@ -267,3 +267,4 @@ input[type=range]{accent-color:var(--gold)}#fm,#mf{direction:ltr;text-align:left
 .sl2.oop .pc{outline:2px solid #d08a2a}.sl2.oop em{color:#d08a2a;font-weight:700}
 .sl2 em{font-style:normal;font-size:11px;opacity:.9}
 .sl2 em{display:block;position:absolute;top:-9px;right:2px;background:#15161a;border:1px solid #5a4a2a;padding:0 5px;border-radius:5px;z-index:2}
+.pc{position:relative}.pc .cap{position:absolute;bottom:-7px;left:-7px;width:18px;height:18px;border-radius:50%;background:#C5A46D;color:#1a1a1d;font:700 12px/18px sans-serif;text-align:center;font-style:normal;box-shadow:0 0 0 2px #1a1a1d;z-index:3}

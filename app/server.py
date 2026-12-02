@@ -201,7 +201,10 @@ class Game:
             j["stats"] = dict(apps=s["apps"], goals=s["goals"], assists=s["assists"], rating=round(s["rating_sum"] / s["rated"], 1) if s and s["rated"] else None) if s else dict(apps=0, goals=0, assists=0, rating=None)
             out.append(j)
         lu, bn = P.user_side(db.squad(self.con, info["club_id"]), P.get_prefs(self.con))
-        return dict(players=out, prefs=P.get_prefs(self.con), formations=list(P.FORMATIONS), slots=P.FORMATIONS,
+        ex = P.side_extras(db.squad(self.con, info["club_id"]), P.get_prefs(self.con))
+        for j in out:
+            j["cap"] = j["id"] == ex["captain"]
+        return dict(captain=ex["captain"], players=out, prefs=P.get_prefs(self.con), formations=list(P.FORMATIONS), slots=P.FORMATIONS,
                     xi=[p["id"] for _, p in lu], xi_slots=[s for s, _ in lu], bench=[p["id"] for p in bn],
                     roles={k: [list(x) for x in v] for k, v in P.ROLES.items()}, plans=P.get_plans(self.con),
                     plan_groups={k: v[0] for k, v in P.PLAN_GROUPS.items()})

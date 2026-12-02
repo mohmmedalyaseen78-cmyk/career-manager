@@ -119,8 +119,10 @@ INSTRUCTIONS = {"balanced": (1.0, 1.0), "forward": (1.3, 0.8), "back": (0.7, 1.2
 
 
 class _Side:
-    def __init__(self, club_id, lineup, bench, tactics):
+    def __init__(self, club_id, lineup, bench, tactics, takers=None, captain=None):
         self.club_id = club_id
+        self.takers = takers or {}
+        self.captain = captain
         self.tactics = {**DEFAULT_TACTICS, **(tactics or {})}
         self.on = [dict(slot=s, p=p, eff=_eff(p, s), on=0, off=None) for s, p in lineup]
         self.bench = list(bench)
@@ -176,8 +178,8 @@ class MatchSession:
         self.cfg.update(settings or {})
         self.rng = random.Random(seed)
         self.seed = seed
-        self.S = [_Side(home["club_id"], home["lineup"], home["bench"], home.get("tactics")),
-                  _Side(away["club_id"], away["lineup"], away["bench"], away.get("tactics"))]
+        self.S = [_Side(home["club_id"], home["lineup"], home["bench"], home.get("tactics"), home.get("takers"), home.get("captain")),
+                  _Side(away["club_id"], away["lineup"], away["bench"], away.get("tactics"), away.get("takers"), away.get("captain"))]
         self.events, self.log = [], []
         self.h1, self.h2 = 45 + self.rng.randint(1, 4), 90 + self.rng.randint(2, 7)
         self.total, self.idx = self.h2, 0
@@ -187,6 +189,10 @@ class MatchSession:
         var = self.cfg.get("variance", 1.0)
         self.dayform = [math.exp(self.rng.gauss(0, 0.10 * var)) for _ in (0, 1)]   # every team has good and bad days
         self.openness = math.exp(self.rng.gauss(0, 0.13 * var))                    # some matches are open, some are cagey
+        for i_, s_ in enumerate(self.S):
+            cx = next((x for x in s_.on if x["p"]["id"] == s_.captain), None)
+            if cx:
+                self.dayform[i_] *= 1 + (cx["p"]["attrs"][A.IDX["composure"]] + cx["p"]["attrs"][A.IDX["reactions"]] - 130) * 0.0003
         self.style = [None, None]
         ovr = [sum(x["eff"] for x in s_.on) / max(1, len(s_.on)) for s_ in self.S]
         for i in (0, 1):
@@ -257,6 +263,8 @@ class MatchSession:
         if not outfield:
             return
         shooter = _pick(rng, outfield, [ATT_W[x["slot"]] ** 1.5 * x.get("am", 1.0) + 0.02 for x in outfield])
+        if forced_pen:
+            shooter = self._taker(a, "pk") or shooter
         fin = shooter["p"]["attrs"][A.IDX["finishing"]]
         a.stats["shots"] += 1
         if forced_pen:
@@ -295,11 +303,72 @@ class MatchSession:
                     gkx["saves"] = gkx.get("saves", 0) + 1
                 self._ev(minute, "save", i, shooter["p"], gkx["p"] if gkx else None)
                 if rng.random() < 0.25:
-                    a.stats["corners"] += 1
+                    self._corner(minute, i)
         else:
             self._ev(minute, "miss", i, shooter["p"])
             if rng.random() < 0.3:
-                a.stats["corners"] += 1
+                self._corner(minute, i)
+
+    def _taker(self, side, kind):
+        """The chosen taker if he is on the pitch, otherwise the best available by his set-piece attributes."""
+        at = lambda x, n: x["p"]["attrs"][A.IDX[n]]
+        want = side.takers.get(kind)
+        x = next((y for y in side.on if y["p"]["id"] == want), None)
+        if x and x["slot"] != "GK":
+            return x
+        score = dict(pk=lambda y: at(y, "penalties") + 0.3 * at(y, "finishing") + 0.3 * at(y, "composure"),
+                     fk_far=lambda y: at(y, "long_shots") + at(y, "fk_accuracy") + at(y, "shot_power"),
+                     fk_near=lambda y: 1.2 * at(y, "fk_accuracy") + at(y, "curve") + 0.3 * at(y, "shot_power"),
+                     ck_r=lambda y: at(y, "crossing") + at(y, "curve"), ck_l=lambda y: at(y, "crossing") + at(y, "curve"))[kind]
+        field = [y for y in side.on if y["slot"] != "GK"]
+        return max(field, key=score) if field else None
+
+    def _set_goal(self, minute, i, shooter, how, taker=None):
+        a = self.S[i]
+        a.goals += 1
+        a.stats["on_target"] += 1
+        self._ev(minute, "goal", i, shooter["p"])
+        self.events[-1]["how"] = how
+        if taker and taker is not shooter:
+            self.events[-1]["player2_id"] = taker["p"]["id"]
+
+    def _corner(self, minute, i):
+        a, o = self.S[i], self.S[1 - i]
+        a.stats["corners"] += 1
+        tk = self._taker(a, self.rng.choice(("ck_r", "ck_l")))
+        field = [x for x in a.on if x["slot"] != "GK"]
+        if not tk or not field:
+            return
+        at = lambda x, n: x["p"]["attrs"][A.IDX[n]]
+        hdr = _pick(self.rng, field, [max(1, at(x, "heading_accuracy") + at(x, "jumping") + at(x, "strength") - 120) ** 2 * (0.4 if x["slot"] in ("LW", "RW", "LM", "RM") else 1) for x in field])
+        p = 0.023 * math.exp((at(tk, "crossing") + at(tk, "curve") - 140) / 90.0) * math.exp((at(hdr, "heading_accuracy") + at(hdr, "jumping") - 130) / 110.0)
+        p *= math.exp(-(o.r()[2] - 60) / 150.0)
+        if self.rng.random() < min(0.2, max(0.02, p)):
+            a.stats["shots"] += 1
+            self._set_goal(minute, i, hdr, "corner", tk)
+
+    def _free_kick(self, minute, i):
+        a, o = self.S[i], self.S[1 - i]
+        far = self.rng.random() < 0.5
+        tk = self._taker(a, "fk_far" if far else "fk_near")
+        if not tk:
+            return
+        at = lambda n: tk["p"]["attrs"][A.IDX[n]]
+        if far:
+            p = 0.022 + (at("long_shots") + at("fk_accuracy") + at("shot_power") - 190) / 2600.0
+        else:
+            p = 0.05 + (1.2 * at("fk_accuracy") + at("curve") + 0.3 * at("shot_power") - 210) / 1500.0
+        p *= math.exp(-(o.r()[3] - 65) / 160.0)
+        a.stats["shots"] += 1
+        r = self.rng.random()
+        if r < min(0.2, max(0.01, p)):
+            self._set_goal(minute, i, tk, "fk")
+        elif r < 0.6:
+            self._ev(minute, "miss", i, tk["p"])
+        else:
+            o.stats["saves"] += 1
+            gkx = next((x for x in o.on if x["slot"] == "GK"), None)
+            self._ev(minute, "save", i, tk["p"], gkx["p"] if gkx else None)
 
     def _auto_sub(self, i, minute, out_x):
         s = self.S[i]
@@ -334,7 +403,7 @@ class MatchSession:
             att, mid, dfn, gk = a.r()
             oatt, omid, odfn, ogk = o.r()
             tired = self._tired(a, minute)
-            lam = 15.0 * math.exp((att - tired - odfn) / 38 + (mid - tired * 0.6 - omid) / 60) * (cfg["home_adv"] if i == 0 else 1.0)
+            lam = 13.2 * math.exp((att - tired - odfn) / 38 + (mid - tired * 0.6 - omid) / 60) * (cfg["home_adv"] if i == 0 else 1.0)
             lam *= self.dayform[i] * self.openness * math.exp(0.005 * (a.tactics["tempo"] + o.tactics["tempo"] - 100))
             lam *= {"attacking": 1.07, "defensive": 0.93}.get(a.tactics["mentality"], 1.0)   # own intent: more / fewer attempts
             if o.tactics["mentality"] == "defensive":
@@ -379,6 +448,8 @@ class MatchSession:
                             a.remove(cm, shown)
                     if rng.random() < 0.012 and S[1 - i].on:
                         self._shot(shown, 1 - i, forced_pen=True)
+                    elif rng.random() < 0.2 and S[1 - i].on:
+                        self._free_kick(shown, 1 - i)
             if rng.random() < 2.0 / self.total:
                 a.stats["offsides"] += 1
             for x in list(a.on):

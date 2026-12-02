@@ -148,5 +148,29 @@ class TestPresets(unittest.TestCase):
         self.assertGreater(A.position_penalty("GK", "ST"), 0.5)
 
 
+class TestSetPieces(unittest.TestCase):
+    def test_captain_and_takers(self):
+        T = TestDev
+        T.setUpClass() if not hasattr(T, "port") else None
+        sq = T.call("squad")
+        top = max(sq["players"], key=lambda p: p["ovr"])
+        self.assertEqual(sq["captain"], top["id"])                       # automatic captain = best player
+        self.assertTrue([p for p in sq["players"] if p["cap"]])
+        other = [p for p in sq["players"] if p["pos"] != "GK" and p["id"] != top["id"]][0]
+        T.call("prefs", dict(captain=other["id"], pk=other["id"], ck_r=other["id"]))
+        sq = T.call("squad")
+        self.assertEqual(sq["captain"], other["id"]); self.assertEqual(sq["prefs"]["pk"], other["id"])
+
+    def test_match_with_set_pieces_runs(self):
+        T = TestDev
+        T.setUpClass() if not hasattr(T, "port") else None
+        ms, meta = P.start_live(T.game.con)
+        self.assertTrue(ms.S[0].captain and ms.S[1].captain)
+        ms.advance()                       # play to the end (set pieces, free kicks, corners and penalties all run)
+        self.assertTrue(ms.finished)
+        for e in ms.events:
+            self.assertIn(e.get("how"), (None, "fk", "corner"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,7 @@ from . import talents as T
 from .match import FORMATIONS, MatchSession, auto_lineup, available
 from .names_ar import pick_unique_name  # noqa: F401
 
-DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, line="normal", xi=[], bench=[], roles={})
+DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, line="normal", xi=[], bench=[], roles={}, captain=None, pk=None, fk_far=None, fk_near=None, ck_r=None, ck_l=None)
 
 
 ROLES = {  # position -> [(key, Arabic label)] ; first is the default
@@ -104,6 +104,8 @@ def set_prefs(con, **kw):
             v = max(0, min(100, int(v)))
         if k == "roles":
             v = {k: r for k, r in (v or {}).items() if k.split(":")[0] in ROLES and r in {x[0] for x in ROLES[k.split(":")[0]]}}
+        if k == "captain" or k in TAKER_KEYS:
+            v = int(v) if v not in (None, "", 0, "0") else None
         if k in DEFAULT_PREFS:
             p[k] = v
     s["prefs"] = p
@@ -132,7 +134,8 @@ def slot_keys(slots):
     return out
 
 
-PRESET_KEYS = ("formation", "mentality", "pressing", "tempo", "line", "xi", "bench", "roles")
+PRESET_KEYS = ("formation", "mentality", "pressing", "tempo", "line", "xi", "bench", "roles", "captain", "pk", "fk_far", "fk_near", "ck_r", "ck_l")
+TAKER_KEYS = ("pk", "fk_far", "fk_near", "ck_r", "ck_l")
 
 
 def get_presets(con):
@@ -233,6 +236,17 @@ def user_side(squad, prefs):
     return res, bn
 
 
+def auto_captain(squad):
+    """Highest-rated player (older wins ties)."""
+    return max(squad, key=lambda p: (p["ovr"], -int(p["birth_date"][:4])))["id"] if squad else None
+
+
+def side_extras(squad, prefs):
+    ids = {p["id"] for p in squad}
+    cap = prefs.get("captain") if prefs.get("captain") in ids else auto_captain(squad)
+    return dict(captain=cap, takers={k: prefs.get(k) for k in TAKER_KEYS if prefs.get(k) in ids})
+
+
 def tactics_of(prefs):
     return dict(mentality=prefs["mentality"], pressing=prefs["pressing"], tempo=prefs["tempo"], line=prefs.get("line", "normal"))
 
@@ -259,8 +273,10 @@ def start_live(con):
         hl, hb = auto_lineup(hs)
         al, ab = user_side(as_, prefs)
     seed = ((info["seed"] * 1000003 + int(fx["date"].replace("-", ""))) + fx["id"]) & 0x7FFFFFFF
-    H = dict(club_id=fx["home_id"], lineup=hl, bench=hb, tactics=tactics_of(prefs) if fx["home_id"] == user else None)
-    A_ = dict(club_id=fx["away_id"], lineup=al, bench=ab, tactics=tactics_of(prefs) if fx["away_id"] == user else None)
+    H = dict(club_id=fx["home_id"], lineup=hl, bench=hb, tactics=tactics_of(prefs) if fx["home_id"] == user else None,
+             **side_extras(hs, prefs if fx["home_id"] == user else {}))
+    A_ = dict(club_id=fx["away_id"], lineup=al, bench=ab, tactics=tactics_of(prefs) if fx["away_id"] == user else None,
+              **side_extras(as_, prefs if fx["away_id"] == user else {}))
     side = 0 if fx["home_id"] == user else 1
     from .derbies import derby_name
     dn = derby_name(con, fx["home_id"], fx["away_id"])

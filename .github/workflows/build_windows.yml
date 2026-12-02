@@ -20,6 +20,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/CareerManager/data | Out-Null
+          Copy-Item data/players_2026-27_BASE.csv dist/CareerManager/data/players_2026-27_BASE.csv
           Copy-Item README_AR.md dist/CareerManager/README_AR.md
           Copy-Item docs/RUN_AND_DATA_AR.txt dist/CareerManager/تعليمات_التشغيل.txt
       - name: Frozen-app self test (headless, real exe)
