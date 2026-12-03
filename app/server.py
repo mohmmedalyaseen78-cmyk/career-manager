@@ -14,7 +14,7 @@ if getattr(sys, "frozen", False):
 sys.path.insert(0, ROOT)
 from engine.stadiums_ar import stadium_of
 from engine.derbies import derby_name
-from engine import devplan as DV
+from engine import devplan as DV, listing as LS
 from engine import attrs as A, comps, db, jobs as J, manager as M, negotiation as N, play as P, season as S  # noqa: E402
 from engine.career import CareerManager  # noqa: E402
 
@@ -381,6 +381,7 @@ class Game:
         P.post_day(self.con, sm)
         comps.advance(self.con)
         P.expire_incoming(self.con)
+        LS.generate_loans(self.con)
         P.generate_incoming(self.con)
         J.generate_offers(self.con)
         self.cm.autosave(self.con)
@@ -554,6 +555,30 @@ class Game:
         except ValueError as e:
             return dict(error=str(e))
 
+    def list_get(self):
+        info = self.info()
+        ls = LS.get(self.con)
+        pl = []
+        for p in sorted(db.squad(self.con, info["club_id"]), key=lambda p: -p["ovr"]):
+            l = ls.get(str(p["id"]), {})
+            pl.append(dict(id=p["id"], name=p.get("name_ar") or p["name"], pos=p["pos"], age=info["season"] - int(p["birth_date"][:4]), ovr=p["ovr"], value=p["value"],
+                           kind=l.get("kind"), price=l.get("price")))
+        return dict(players=pl, loan_offers=LS.loan_offers(self.con), loaned=LS.loaned_out(self.con), window=P.window(info["cur_date"])[0], max=LS.MAX_LISTED)
+
+    def list_set(self, b):
+        try:
+            LS.set_listing(self.con, int(b["pid"]), b.get("kind"), b.get("price"))
+            return self.list_get()
+        except ValueError as e:
+            return dict(error=str(e))
+
+    def loan_act(self, b):
+        try:
+            LS.act_loan(self.con, int(b["id"]), b["act"])
+            return self.list_get()
+        except ValueError as e:
+            return dict(error=str(e))
+
     def dev_player(self, pid):
         return DV.info_for(self.con, pid)
 
@@ -715,7 +740,7 @@ def route(g, ep, q, b):
         "match/advance": lambda: g.match_advance(b), "match/act": lambda: g.match_act(b), "match/commit": lambda: g.match_commit(),
         "season/end": lambda: g.season_end(), "archive": lambda: g.archive(),
         "offers": lambda: g.offers(), "offer/act": lambda: g.offer_act(int(b["id"]), b["act"]),
-        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "presets": lambda: g.presets(b), "dev/overview": lambda: DV.overview(g.con), "dev/player": lambda: g.dev_player(int(b["id"])), "dev/plan": lambda: g.dev_plan(b), "dev/period": lambda: g.dev_period(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
+        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "presets": lambda: g.presets(b), "list/get": lambda: g.list_get(), "list/set": lambda: g.list_set(b), "loanoffer": lambda: g.loan_act(b), "dev/overview": lambda: DV.overview(g.con), "dev/player": lambda: g.dev_player(int(b["id"])), "dev/plan": lambda: g.dev_plan(b), "dev/period": lambda: g.dev_period(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
         "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()),
     }
     if ep not in table:

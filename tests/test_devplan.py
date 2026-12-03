@@ -2,7 +2,7 @@ import json, os, sys, tempfile, threading, unittest, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.server import serve
 from engine.worldgen import build_world
-from engine import devplan as D, attrs as A, play as P, db
+from engine import devplan as D, attrs as A, play as P, db, negotiation as N
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -170,6 +170,49 @@ class TestSetPieces(unittest.TestCase):
         self.assertTrue(ms.finished)
         for e in ms.events:
             self.assertIn(e.get("how"), (None, "fk", "corner"))
+
+
+class TestListing(unittest.TestCase):
+    def test_sale_and_loan_listing_flow(self):
+        from engine import listing as LS
+        from datetime import date, timedelta
+        T = TestDev
+        T.setUpClass() if not hasattr(T, "port") else None
+        con = T.game.con
+        P.put_setting(con, "listings", {})
+        info = con.execute("SELECT club_id,cur_date FROM career_info").fetchone()
+        sq = sorted(db.squad(con, info["club_id"]), key=lambda p: p["ovr"])
+        young = [p for p in sq if p["injury_days"] == 0 and p["pos"] != "GK"][0]
+        r = T.call("list/set", dict(pid=young["id"], kind="loan"))
+        self.assertNotIn("error", r, r)
+        self.assertEqual([x for x in r["players"] if x["id"] == young["id"]][0]["kind"], "loan")
+        cur = date.fromisoformat(info["cur_date"]); got = None
+        for d in range(60):
+            with con:
+                con.execute("UPDATE career_info SET cur_date=?", ((cur + timedelta(days=d)).isoformat(),))
+            if not P.window((cur + timedelta(days=d)).isoformat())[0]:
+                break
+            LS.generate_loans(con)
+            if LS.loan_offers(con):
+                got = LS.loan_offers(con)[0]; break
+        if got is None:
+            self.skipTest("no club in range for this player in the test world"); return
+        self.assertTrue(got["fee"] > 0)
+        tb = N.get_finance(con, info["club_id"])["transfer_budget"]
+        r = T.call("loanoffer", dict(id=got["id"], act="accept"))
+        self.assertNotIn(young["id"], [p["id"] for p in db.squad(con, info["club_id"])])
+        self.assertEqual(N.get_finance(con, info["club_id"])["transfer_budget"], tb + got["fee"])
+        self.assertEqual(len(r["loaned"]), 1)
+        P.return_loans(con)
+        self.assertIn(young["id"], [p["id"] for p in db.squad(con, info["club_id"])])
+
+    def test_listing_limit(self):
+        T = TestDev
+        T.setUpClass() if not hasattr(T, "port") else None
+        con = T.game.con
+        sq = db.squad(con, con.execute("SELECT club_id FROM career_info").fetchone()[0])
+        errs = [T.call("list/set", dict(pid=p["id"], kind="sale")) for p in sq[:11]]
+        self.assertTrue(any("error" in e for e in errs))
 
 
 if __name__ == "__main__":

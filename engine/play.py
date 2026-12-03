@@ -8,7 +8,7 @@ from . import talents as T
 from .match import FORMATIONS, MatchSession, auto_lineup, available
 from .names_ar import pick_unique_name  # noqa: F401
 
-DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, line="normal", xi=[], bench=[], roles={}, captain=None, pk=None, fk_far=None, fk_near=None, ck_r=None, ck_l=None)
+DEFAULT_PREFS = dict(formation="4-3-3", mentality="balanced", pressing=50, tempo=50, line="normal", xi=[], bench=[], roles={}, bench_locked=False, captain=None, pk=None, fk_far=None, fk_near=None, ck_r=None, ck_l=None)
 
 
 ROLES = {  # position -> [(key, Arabic label)] ; first is the default
@@ -134,7 +134,7 @@ def slot_keys(slots):
     return out
 
 
-PRESET_KEYS = ("formation", "mentality", "pressing", "tempo", "line", "xi", "bench", "roles", "captain", "pk", "fk_far", "fk_near", "ck_r", "ck_l")
+PRESET_KEYS = ("bench_locked", "formation", "mentality", "pressing", "tempo", "line", "xi", "bench", "roles", "captain", "pk", "fk_far", "fk_near", "ck_r", "ck_l")
 TAKER_KEYS = ("pk", "fk_far", "fk_near", "ck_r", "ck_l")
 
 
@@ -214,7 +214,7 @@ def user_side(squad, prefs):
         used = set(xi)
         pref = [by[i] for i in prefs.get("bench", []) if i in by and i not in used and available(by[i])]
         rest = sorted([p for p in squad if available(p) and p["id"] not in used and p["id"] not in {q["id"] for q in pref}], key=lambda p: -p["ovr"])
-        return _roles(res, prefs), (pref + rest)[:9]
+        return _roles(res, prefs), (pref if prefs.get("bench_locked") else (pref + rest)[:9])
     chosen = [by[i] for i in xi if i in by and available(by[i])]
     if len(chosen) < 11:
         # fill the rest with best auto players not chosen
@@ -541,16 +541,28 @@ def generate_incoming(con):
     if len(sells) >= 3:
         return None
     rng = random.Random(f"{info['seed']}:{info['cur_date']}:incoming")
-    if rng.random() > 0.35:
-        return None
     user = info["club_id"]
+    from . import listing as L
+    listed = {int(k): v for k, v in L.get(con).items() if v["kind"] == "sale"}
     sq = sorted(db.squad(con, user), key=lambda p: -p["ovr"])
     already = {s["ctx"]["player"]["id"] for s in sells}
-    pool = [p for p in sq[:20] if p["id"] not in already and p["injury_days"] == 0]
-    if not pool:
-        return None
-    p = rng.choice(pool)
-    cands = [r for r in con.execute("SELECT id,reputation FROM world.clubs WHERE id<>?", (user,))]
+    lpool = [p for p in sq if p["id"] in listed and p["id"] not in already and p["injury_days"] == 0]
+    if lpool and rng.random() < 0.5:
+        p = rng.choice(lpool)                      # a listed player attracts interest much more often
+        ask = listed[p["id"]].get("price")
+    else:
+        if rng.random() > 0.15:
+            return None
+        pool = [p for p in sq[:20] if p["id"] not in already and p["injury_days"] == 0 and p["id"] not in {q["id"] for q in lpool}]
+        if not pool:
+            return None
+        p = rng.choice(pool)
+        ask = None
+    age = info["season"] - int(p["birth_date"][:4])
+    strength = L._club_strength(con)
+    rows = [r for r in con.execute("SELECT id,reputation FROM world.clubs WHERE id<>?", (user,))]
+    fit = [r for r in rows if p["ovr"] - 9 <= strength.get(r["id"], 0) <= p["ovr"] + 3]     # a club that would actually use him
+    cands = fit or rows
     rng.shuffle(cands)
     diff = get_setting(con, "difficulty", "realistic")
     for c in cands[:25]:
@@ -562,6 +574,8 @@ def generate_incoming(con):
         st = N.new_negotiation(ctx)
         if st["current_offer"] > fin["transfer_budget"]:
             continue
+        if ask and st["current_offer"] < ask * 0.8:
+            continue                                   # the user set an asking price: ignore lowball bids
         st["created"] = info["cur_date"]
         N.save(con, st)
         return st["id"]
