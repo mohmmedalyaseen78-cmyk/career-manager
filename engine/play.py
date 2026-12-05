@@ -549,7 +549,7 @@ def generate_incoming(con):
     lpool = [p for p in sq if p["id"] in listed and p["id"] not in already and p["injury_days"] == 0]
     if lpool and rng.random() < 0.5:
         p = rng.choice(lpool)                      # a listed player attracts interest much more often
-        ask = listed[p["id"]].get("price")
+        ask = None                                  # clubs name their own price
     else:
         if rng.random() > 0.15:
             return None
