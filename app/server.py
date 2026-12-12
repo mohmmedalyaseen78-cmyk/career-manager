@@ -112,7 +112,7 @@ class Game:
                 t.append(dict(prio=1, kind="injury", text=f"{p['name_ar']} مصاب ({p['injury_days']} يوماً)", go="squad", pid=p["id"]))
             elif p["status"] == 1:
                 t.append(dict(prio=2, kind="susp", text=f"{p['name_ar']} موقوف هذه المباراة", go="squad", pid=p["id"]))
-            elif (p["contract_end"] or season) <= season and p["ovr"] >= 60:
+            elif (p["contract_end"] or season) <= season and p["ovr"] >= 60 and not self._on_loan(p["id"]):
                 t.append(dict(prio=2, kind="contract", text=f"عقد {p['name_ar']} ينتهي هذا الموسم", go="squad", pid=p["id"]))
         for r in self.con.execute("SELECT id,state FROM negotiation WHERE status IN ('active','agreed') ORDER BY id DESC LIMIT 5"):
             st = N.from_json(r[1])
@@ -311,8 +311,15 @@ class Game:
             out.append(self._nview(N.from_json(r[1])))
         return dict(items=out)
 
+    def _on_loan(self, pid):
+        r = self.con.execute("SELECT terms FROM deal_terms WHERE player_id=?", (pid,)).fetchone() if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='deal_terms'").fetchone() else None
+        return bool(r and json.loads(r[0]).get("loan_from"))
+
     def renew(self, pid):
         user = self.info()["club_id"]
+        r = self.con.execute("SELECT terms FROM deal_terms WHERE player_id=?", (pid,)).fetchone()
+        if r and json.loads(r[0]).get("loan_from") and self.get_player(pid)["club_id"] == user:
+            return dict(error="اللاعب معار من ناديه الأصلي ويعود نهاية الموسم — لا يمكن تجديد عقده")
         ctx = N.build_context(self.con, "renewal", pid, user, difficulty=P.get_setting(self.con, "difficulty", "realistic"))
         st = N.new_negotiation(ctx)
         N.save(self.con, st)
@@ -352,7 +359,8 @@ class Game:
                 for f in rd["fixtures"]:
                     f["home"], f["away"] = self.cname(f["home"]), self.cname(f["away"])
                     f["winner"] = self.cname(f["winner"]) if f["winner"] else None
-            out.append(dict(id=ci["league_id"], name=ci["name"], kind=ci["comp"], rounds=v["rounds"]))
+            grp = [[dict(x, club=self.cname(x["club_id"]), me=x["club_id"] == info["club_id"]) for x in t] for t in v.get("groups", [])]
+            out.append(dict(id=ci["league_id"], name=ci["name"], kind=ci["comp"], rounds=v["rounds"], groups=grp))
         hon = [dict(season=r[0], comp=r[1], text=r[2], won=r[3]) for r in self.con.execute("SELECT season,comp_name,result,won FROM club_honours ORDER BY season DESC")]
         return dict(items=out, honours=hon, status=[dict(comp=a, text=b, won=c) for a, b, c in comps.user_status(self.con, info["club_id"], info["season"])])
 
@@ -385,7 +393,31 @@ class Game:
         P.generate_incoming(self.con)
         J.generate_offers(self.con)
         self.cm.autosave(self.con)
-        return dict(summary=self._summary(sm), home=self.home())
+        return dict(summary=self._summary(sm), home=self.home(), trophy=self._trophy(sm))
+
+    def _trophy(self, sm):
+        """A title won today (cup/European final, or the league clinched mathematically) → celebration."""
+        u = sm.get("user") if sm else None
+        if not u:
+            return None
+        info = self.info()
+        user = info["club_id"]
+        f = self.con.execute("SELECT * FROM fixtures WHERE id=?", (u["fixture_id"],)).fetchone()
+        if f["comp"] in ("cup", "euro"):
+            ci = self.con.execute("SELECT name,rounds FROM comp_info WHERE season=? AND league_id=?", (info["season"], f["league_id"])).fetchone()
+            if ci and f["round"] == ci["rounds"] and comps.winner_of(self.con, f) == user:
+                return dict(kind=f["comp"], name=ci["name"])
+        elif f["comp"] == "league":
+            key = f"clinch_{info['season']}"
+            if P.get_setting(self.con, key, False):
+                return None
+            tb = S.table(self.con, info["season"], f["league_id"])
+            if len(tb) > 1 and tb[0]["club_id"] == user:
+                left = {r["club_id"]: 2 * (len(tb) - 1) - r["p"] for r in tb}
+                if tb[0]["pts"] > max(r["pts"] + 3 * left[r["club_id"]] for r in tb[1:]):
+                    P.put_setting(self.con, key, True)
+                    return dict(kind="league", name=self.comp_name(f["league_id"]) or "الدوري")
+        return None
 
     def _summary(self, sm):
         if not sm.get("user"):
@@ -498,6 +530,9 @@ class Game:
         euro_won = any(w and ("أوروبا" in n or "الأوروبي" in n) for n, _, w in st)
         pos = next((i + 1 for i, r in enumerate(tb) if r["club_id"] == info["club_id"]), None)
         out = P.end_of_season(self.con)
+        for k in range(3):                      # the new window opens with a burst of interest in listed players
+            LS.generate_loans(self.con, salt=f"b{k}")
+            P.generate_incoming(self.con, salt=f"b{k}")
         rewards = P.apply_rewards(self.con, goals, champion=(pos == 1), cup_won=cup_won, euro_won=euro_won)
         self.cm.autosave(self.con, backup=True)
         arch = S.club_archive(self.con)

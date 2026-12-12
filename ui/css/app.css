@@ -240,7 +240,9 @@ input[type=range]{accent-color:var(--gold)}#fm,#mf{direction:ltr;text-align:left
 @keyframes gfx{from{opacity:0;transform:scale(.9)}to{opacity:1;transform:none}}
 .pre .pt{text-align:center;color:var(--t2)}.pre .pv{display:flex;justify-content:center;gap:18px;align-items:center;font-size:22px;margin:8px 0 12px}.pre .pv span{color:var(--t2);font-size:14px}
 
-#sefx{position:fixed;inset:0;z-index:200;background:radial-gradient(circle at 50% 30%,#3a1a21f2,#0d0f10fa);display:flex;overflow:auto;animation:gfx .6s ease}
+#sefx{position:fixed;inset:0;z-index:200;background:radial-gradient(circle at 50% 30%,#3a1a21,#0d0f10);display:flex;flex-direction:column;animation:gfx .5s ease}
+.sescroll{flex:1;min-height:0;overflow:auto;display:flex}.sefoot{flex:none;text-align:center;padding:10px;background:#0d0f10;border-top:1px solid #2a2f33;position:relative;z-index:3}
+@media (max-height:760px){.sebox h1{font-size:32px!important}.trophy{font-size:44px!important}.sesum{margin:6px 0!important}}
 .sebox{text-align:center;max-width:980px;width:94%;padding:14px;position:relative;z-index:2;margin:auto}
 .sebox h1{font-size:44px;color:#C5A46D;margin:2px 0 6px;text-shadow:0 4px 20px #000}.trophy{font-size:64px;animation:bob 1.6s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-10px) scale(1.05)}}

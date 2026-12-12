@@ -46,7 +46,7 @@ def _cur(con):
     return con.execute("SELECT club_id,cur_date,seed,season FROM career_info").fetchone()
 
 
-def generate_loans(con):
+def generate_loans(con, salt=''):
     info = _cur(con)
     open_, _ = P.window(info["cur_date"])
     ls = {int(k): v for k, v in get(con).items() if v["kind"] == "loan"}
@@ -54,16 +54,16 @@ def generate_loans(con):
     if not open_ or not ls:
         P.put_setting(con, "loan_offers", offers)
         return
-    rng = random.Random(f"{info['seed']}:{info['cur_date']}:loanout")
-    if len(offers) < 3 and rng.random() < 0.45:
+    rng = random.Random(f"{info['seed']}:{info['cur_date']}:loanout{salt}")
+    if len(offers) < 4 and rng.random() < 0.8:
         sq = {p["id"]: p for p in db.squad(con, info["club_id"])}
         pool = [sq[i] for i in ls if i in sq and not any(o["pid"] == i for o in offers) and sq[i]["injury_days"] == 0]
         if pool:
             p = rng.choice(pool)
             age = info["season"] - int(p["birth_date"][:4])
-            if age <= 30:                         # clubs rarely borrow older players
+            if age <= 34:
                 strength = _club_strength(con)
-                cands = [c for c, a in strength.items() if c != info["club_id"] and p["ovr"] - 14 <= a <= p["ovr"] - 1 + (3 if age <= 22 else 0)]
+                cands = [c for c, a in strength.items() if c != info["club_id"] and p["ovr"] - 20 <= a <= p["ovr"] + 2 + (3 if age <= 22 else 0)]
                 if cands:
                     cid = rng.choice(cands)
                     pct = 0.07 if age <= 21 else 0.05 if age <= 27 else 0.03

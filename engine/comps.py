@@ -78,10 +78,102 @@ def ensure_season(con):
                 continue
             _make_knockout(con, season, "cup", CUP_BASE + idx, CUP_NAME_AR.get(ctry, "كأس " + ctry), clubs, rng, 4, 5, 3, seeded_byes=True)
         cl, el = _qualifiers(con, season)
-        for key, ids, first, gap, off in (("CL", cl, 8, 8, 4), ("EL", el, 9, 8, 5)):
-            if len(ids) >= 4:
-                _make_knockout(con, season, "euro", EURO[key], EURO_NAME[key], ids, rng, first, gap, off, seeded_byes=False)
+        for key, ids, first, off in (("CL", cl, 6, 4), ("EL", el, 7, 5)):
+            if len(ids) >= 8:
+                _make_groups(con, season, key, ids, rng, first, off)
+            elif len(ids) >= 4:
+                _make_knockout(con, season, "euro", EURO[key], EURO_NAME[key], ids, rng, first + 2, 8, off, seeded_byes=False)
     return True
+
+
+GROUP_BASE = 2100
+
+
+def _rr(teams):
+    """Double round-robin schedule (circle method): list of rounds, each a list of (home, away)."""
+    t = list(teams)
+    if len(t) % 2:
+        t.append(None)
+    n = len(t)
+    first = []
+    for r in range(n - 1):
+        pairs = [(t[i], t[n - 1 - i]) for i in range(n // 2) if t[i] is not None and t[n - 1 - i] is not None]
+        first.append([(a, b) if (r + i) % 2 == 0 else (b, a) for i, (a, b) in enumerate(pairs)])
+        t = [t[0]] + [t[-1]] + t[1:-1]
+    return first + [[(b, a) for a, b in rd] for rd in first]
+
+
+def _make_groups(con, season, key, ids, rng, first_round, offset):
+    """Group stage: seeded pots (by position in the qualification list), 4-team groups, home & away, top two go through."""
+    ng = max(2, len(ids) // 4)
+    pots = [ids[i:i + ng] for i in range(0, len(ids), ng)]
+    groups = [[] for _ in range(ng)]
+    for pot in pots:
+        pot = list(pot)
+        rng.shuffle(pot)
+        for i, c in enumerate(pot):
+            groups[i % ng].append(c)
+    lid = GROUP_BASE + (0 if key == "CL" else 1)
+    scheds = [_rr(g) for g in groups]
+    rounds = max(len(sc) for sc in scheds)
+    dates = _dates(season, rounds, first_round, 3, offset)
+    con.execute("INSERT INTO comp_info VALUES(?,?,?,?,?,?)", (season, "euro_g", lid, EURO_NAME[key] + " — دور المجموعات", rounds, json.dumps(dates)))
+    con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"groups_{season}_{lid}", json.dumps(groups)))
+    rows = [(season, lid, "euro_g", r + 1, dates[r], h, a) for sc in scheds for r, rd in enumerate(sc) for h, a in rd]
+    con.executemany("INSERT INTO fixtures(season,league_id,comp,round,date,home_id,away_id) VALUES(?,?,?,?,?,?,?)", rows)
+
+
+def group_tables(con, season, lid):
+    """[[ {club_id,p,w,d,l,gf,ga,pts} sorted ]] per group."""
+    g = con.execute("SELECT value FROM comp_kv WHERE key=?", (f"groups_{season}_{lid}",)).fetchone()
+    if not g:
+        return []
+    out = []
+    for grp in json.loads(g[0]):
+        t = {c: dict(club_id=c, p=0, w=0, d=0, l=0, gf=0, ga=0, pts=0) for c in grp}
+        for f in con.execute("SELECT f.home_id,f.away_id,r.hg,r.ag FROM fixtures f JOIN results r ON r.fixture_id=f.id WHERE f.season=? AND f.league_id=?", (season, lid)):
+            h, a, hg, ag = f
+            if h not in t or a not in t:
+                continue
+            for c, gf, ga in ((h, hg, ag), (a, ag, hg)):
+                x = t[c]
+                x["p"] += 1; x["gf"] += gf; x["ga"] += ga
+                if gf > ga:
+                    x["w"] += 1; x["pts"] += 3
+                elif gf == ga:
+                    x["d"] += 1; x["pts"] += 1
+                else:
+                    x["l"] += 1
+        out.append(sorted(t.values(), key=lambda x: (-x["pts"], -(x["gf"] - x["ga"]), -x["gf"], x["club_id"])))
+    return out
+
+
+def _start_knockout_from_groups(con, season, seed, gci):
+    key = "CL" if gci["league_id"] == GROUP_BASE else "EL"
+    kl = EURO[key]
+    if con.execute("SELECT 1 FROM comp_info WHERE season=? AND league_id=?", (season, kl)).fetchone():
+        return 0
+    tabs = group_tables(con, season, gci["league_id"])
+    win = [t[0]["club_id"] for t in tabs]
+    run = [t[1]["club_id"] for t in tabs]
+    rng = random.Random(f"{seed}:{season}:{kl}:ko")
+    rng.shuffle(run)
+    for i, w in enumerate(win):                       # a winner never meets his own group's runner-up
+        if run[i] == [t[1]["club_id"] for t in tabs][i]:
+            j = (i + 1) % len(run)
+            run[i], run[j] = run[j], run[i]
+    clubs = [c for pair in zip(win, run) for c in pair]
+    size = 1
+    while size < len(clubs):
+        size *= 2
+    rounds = size.bit_length() - 1
+    last = json.loads(gci["dates"])[-1]
+    base = date.fromisoformat(last)
+    dates = [(base + timedelta(days=21 + 21 * i)).isoformat() for i in range(rounds)]
+    with con:
+        con.execute("INSERT INTO comp_info VALUES(?,?,?,?,?,?)", (season, "euro", kl, EURO_NAME[key], rounds, json.dumps(dates)))
+        _insert_round(con, season, "euro", kl, 1, dates[0], clubs, [], rng)
+    return len(clubs) // 2
 
 
 def _make_knockout(con, season, comp, league_id, name, clubs, rng, first_round, gap, offset, seeded_byes):
@@ -120,7 +212,7 @@ def winner_of(con, f):
 
 def resolve_draw(con, f, hg, ag, rng):
     """Called when a knockout match ends level: extra time is folded into the score; a shoot-out decides it."""
-    if f["comp"] == "league" or hg != ag:
+    if f["comp"] in ("league", "euro_g") or hg != ag:
         return None
     w = f["home_id"] if rng.random() < 0.5 else f["away_id"]
     con.execute("INSERT OR REPLACE INTO comp_result VALUES(?,?,1)", (f["id"], w))
@@ -135,6 +227,10 @@ def advance(con):
     made = 0
     for ci in con.execute("SELECT * FROM comp_info WHERE season=?", (season,)).fetchall():
         lid = ci["league_id"]
+        if ci["comp"] == "euro_g":
+            if not con.execute("SELECT 1 FROM fixtures WHERE season=? AND league_id=? AND played=0", (season, lid)).fetchone():
+                made += _start_knockout_from_groups(con, season, seed, ci)
+            continue
         cur = con.execute("SELECT MAX(round) FROM fixtures WHERE season=? AND league_id=?", (season, lid)).fetchone()[0]
         if cur is None or cur >= ci["rounds"]:
             continue
@@ -159,6 +255,14 @@ def view(con, league_id):
     ci = con.execute("SELECT * FROM comp_info WHERE season=? AND league_id=?", (season, league_id)).fetchone()
     if not ci:
         return None
+    if ci["comp"] == "euro_g":
+        out = []
+        for rnd in range(1, ci["rounds"] + 1):
+            fx = con.execute("SELECT f.*,r.hg,r.ag FROM fixtures f LEFT JOIN results r ON r.fixture_id=f.id WHERE f.season=? AND f.league_id=? AND f.round=? ORDER BY f.id",
+                             (season, league_id, rnd)).fetchall()
+            out.append(dict(round=rnd, label=f"الجولة {rnd}", date=json.loads(ci["dates"])[rnd - 1],
+                            fixtures=[dict(home=f["home_id"], away=f["away_id"], hg=f["hg"], ag=f["ag"], winner=None, pens=False, date=f["date"]) for f in fx]))
+        return dict(name=ci["name"], comp="euro_g", rounds=out, groups=group_tables(con, season, league_id))
     out = []
     for rnd in range(1, ci["rounds"] + 1):
         fx = con.execute("SELECT f.*,r.hg,r.ag FROM fixtures f LEFT JOIN results r ON r.fixture_id=f.id WHERE f.season=? AND f.league_id=? AND f.round=? ORDER BY f.id",
@@ -179,6 +283,13 @@ def user_status(con, club_id, season):
     for ci in con.execute("SELECT * FROM comp_info WHERE season=?", (season,)).fetchall():
         lid = ci["league_id"]
         fx = con.execute("SELECT * FROM fixtures WHERE season=? AND league_id=? AND (home_id=? OR away_id=?) ORDER BY round", (season, lid, club_id, club_id)).fetchall()
+        if ci["comp"] == "euro_g":
+            for gi, tb in enumerate(group_tables(con, season, lid)):
+                for pos, x in enumerate(tb, 1):
+                    if x["club_id"] == club_id:
+                        done = not con.execute("SELECT 1 FROM fixtures WHERE season=? AND league_id=? AND played=0", (season, lid)).fetchone()
+                        out.append((ci["name"], ("تأهل " if pos <= 2 else "خرج ") + f"— المركز {pos} في المجموعة" if done else f"المركز {pos} في المجموعة", 0))
+            continue
         b = con.execute("SELECT value FROM comp_kv WHERE key=?", (f"byes_{season}_{lid}",)).fetchone()
         had_bye = bool(b and club_id in json.loads(b[0]))
         if not fx and not had_bye:

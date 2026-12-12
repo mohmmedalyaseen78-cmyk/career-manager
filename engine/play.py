@@ -529,7 +529,7 @@ def set_scouting(con, level):
     return level
 
 
-def generate_incoming(con):
+def generate_incoming(con, salt=''):
     """After a matchday: with some probability an AI club bids for one of the user's players (only while the window is open)."""
     info = con.execute("SELECT club_id,cur_date,seed,season FROM career_info").fetchone()
     open_, left = window(info["cur_date"])
@@ -538,16 +538,16 @@ def generate_incoming(con):
     N.ensure_schema(con)
     active = [r for r in con.execute("SELECT state FROM negotiation WHERE status='active'")]
     sells = [s for s in (N.from_json(r[0]) for r in active) if s["kind"] == "sell"]
-    if len(sells) >= 3:
+    if len(sells) >= 4:
         return None
-    rng = random.Random(f"{info['seed']}:{info['cur_date']}:incoming")
+    rng = random.Random(f"{info['seed']}:{info['cur_date']}:incoming{salt}")
     user = info["club_id"]
     from . import listing as L
     listed = {int(k): v for k, v in L.get(con).items() if v["kind"] == "sale"}
     sq = sorted(db.squad(con, user), key=lambda p: -p["ovr"])
     already = {s["ctx"]["player"]["id"] for s in sells}
     lpool = [p for p in sq if p["id"] in listed and p["id"] not in already and p["injury_days"] == 0]
-    if lpool and rng.random() < 0.5:
+    if lpool and rng.random() < 0.85:
         p = rng.choice(lpool)                      # a listed player attracts interest much more often
         ask = None                                  # clubs name their own price
     else:
@@ -565,9 +565,9 @@ def generate_incoming(con):
     cands = fit or rows
     rng.shuffle(cands)
     diff = get_setting(con, "difficulty", "realistic")
-    for c in cands[:25]:
+    for c in cands[:60]:
         fin = N.get_finance(con, c["id"])
-        if fin["transfer_budget"] < p["value"] * 0.8:
+        if fin["transfer_budget"] < p["value"] * (0.5 if p["id"] in listed else 0.8):
             continue
         ctx = N.build_context(con, "sell", p["id"], c["id"], difficulty=diff, window_open=open_, window_days_left=left,
                               interest=rng.random())

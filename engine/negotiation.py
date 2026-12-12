@@ -483,6 +483,8 @@ def submit_contract_offer(state, offer):
         raise NegotiationError("contract stage is not open")
     ctx = state["ctx"]
     d = DIFFICULTIES[ctx["difficulty"]]
+    if state["kind"] == "loan":
+        offer = dict(offer, length=1)                    # a loan lasts to the end of the season: no multi-year contract
     c = normalize_contract(offer)
     if state["kind"] == "loan":
         if c["release_clause"] or c["signing_bonus"] or c["appearance_bonus"] or c["goal_bonus"]:

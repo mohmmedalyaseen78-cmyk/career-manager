@@ -38,7 +38,11 @@ class TestFeatures(unittest.TestCase):
         else:
             self.fail("season never finished")
         c = self.call("cups", get=True)
+        self.assertEqual(sum(1 for i in c["items"] if i["kind"] == "euro_g"), 2)       # CL and EL group stages
         for it in c["items"]:
+            if it["kind"] == "euro_g":
+                self.assertEqual(len(it["groups"]), 4)
+                continue
             last = it["rounds"][-1]
             self.assertTrue(all(f["winner"] for f in last["fixtures"]), it["name"])
             self.assertEqual(len(last["fixtures"]), 1)
