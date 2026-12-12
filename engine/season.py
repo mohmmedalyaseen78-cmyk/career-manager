@@ -87,7 +87,9 @@ def advance_matchday(con, formation="4-3-3", tactics=None, user_detailed=True, u
                         al, ab = play.user_side(as_, prefs)
                     H = dict(club_id=hid, lineup=hl, bench=hb, tactics=play.tactics_of(prefs) if hid == user else None)
                     Aw = dict(club_id=aid, lineup=al, bench=ab, tactics=play.tactics_of(prefs) if aid == user else None)
-                    res = simulate_detailed(H, Aw, seed)
+                    from . import comps as _c
+                    ko = _c.ko_info(con, f)
+                    res = simulate_detailed(H, Aw, seed, settings=dict(ko=ko) if ko else None)
                 hg, ag = res["score"]
                 con.execute("INSERT INTO results VALUES(?,?,?,?,1)", (f["id"], hg, ag, seed))
                 con.executemany("INSERT INTO match_events VALUES(?,?,?,?,?,?)",
@@ -123,7 +125,7 @@ def advance_matchday(con, formation="4-3-3", tactics=None, user_detailed=True, u
                             _upsert_stats(con, season, p["id"], cid, 90, g, a)
             if f["comp"] != "league":
                 from . import comps
-                comps.resolve_draw(con, f, hg, ag, rng)
+                comps.resolve_draw(con, f, hg, ag, rng, pens=(res.get("pens") if user_detailed and user in (hid, aid) else None))
             con.execute("UPDATE fixtures SET played=1 WHERE id=?", (f["id"],))
             if f["comp"] == "league":
                 _update_table(con, season, f["league_id"], hid, aid, hg, ag)

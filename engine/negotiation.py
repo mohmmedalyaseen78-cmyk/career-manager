@@ -854,6 +854,20 @@ def apply_deal(con, state):
                     (pid, json.dumps(terms)))
         state["status"] = "done"
         save(con, state)
+        try:
+            from . import news as _n
+            nm = lambda t, i: (con.execute(f"SELECT COALESCE(name_ar,name) FROM {t} WHERE id=?", (i,)).fetchone() or ["—"])[0]
+            pn, bn = nm("v_player", pid), nm("world.clubs", buyer)
+            if state["kind"] in ("buy", "sell", "loan") and seller:
+                sn = nm("world.clubs", seller)
+                _n.add(con, info["cur_date"], "صفقات", f"{bn} يعير {pn} من {sn}" if state["kind"] == "loan" else f"{bn} يضم {pn} من {sn}",
+                       "إعارة حتى نهاية الموسم" if state["kind"] == "loan" else "صفقة انتقال", 1)
+            elif state["kind"] == "renewal":
+                _n.add(con, info["cur_date"], "صفقات", f"{bn} يمدد عقد {pn}", f"حتى {info['season'] + o['length']}", 0)
+            else:
+                _n.add(con, info["cur_date"], "صفقات", f"{bn} يتعاقد مع {pn} حراً", "", 1)
+        except Exception:
+            pass
     return state
 
 

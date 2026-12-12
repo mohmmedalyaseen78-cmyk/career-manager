@@ -186,6 +186,8 @@ class MatchSession:
         self.auto = list(auto)  # AI-controlled sides make planned subs / tactical shifts
         self._start = {p["id"] for _, p in home["lineup"]} | {p["id"] for _, p in away["lineup"]}
         self._res = None
+        self.ko = self.cfg.get("ko")        # {"prev": (home_goals_in_first_leg, away_goals_in_first_leg)} when the tie must be settled
+        self.et, self.shoot = False, None
         var = self.cfg.get("variance", 1.0)
         self.dayform = [math.exp(self.rng.gauss(0, 0.10 * var)) for _ in (0, 1)]   # every team has good and bad days
         self.openness = math.exp(self.rng.gauss(0, 0.13 * var))                    # some matches are open, some are cagey
@@ -226,6 +228,8 @@ class MatchSession:
 
     # ---- state
     def shown(self, idx):
+        if idx > self.h2:
+            return 90 + idx - self.h2                      # extra time: 91'-120'
         return min(idx, 45) if idx <= self.h1 else min(90, idx - (self.h1 - 45))
 
     @property
@@ -235,6 +239,76 @@ class MatchSession:
     @property
     def finished(self):
         return self.idx >= self.total
+
+    def tied(self):
+        if not self.ko:
+            return False
+        p = self.ko.get("prev", (0, 0))
+        return self.S[0].goals + p[0] == self.S[1].goals + p[1]
+
+    def needs_extra(self):
+        return bool(self.ko) and self.finished and not self.et and self.tied()
+
+    def start_extra_time(self):
+        if not self.needs_extra():
+            return False
+        self.et = True
+        self.total = self.h2 + 30
+        self.log.append((90, -1, "extra_time", 0, 0))
+        return True
+
+    def needs_pens(self):
+        return bool(self.ko) and self.finished and self.et and self.tied() and self.shoot is None
+
+    @staticmethod
+    def _pen_skill(p):
+        a = p["attrs"]
+        return a[A.IDX["penalties"]] * 0.5 + a[A.IDX["finishing"]] * 0.2 + a[A.IDX["composure"]] * 0.3
+
+    def pen_order(self, i):
+        """Default order of the side's takers (best first) — only players still on the pitch."""
+        return sorted([x["p"] for x in self.S[i].on], key=lambda p: -self._pen_skill(p))
+
+    def shootout(self, orders=None):
+        """Penalty shoot-out. orders[i] = player ids in the order they will shoot (side i); missing = best first."""
+        orders = orders or [None, None]
+        rng = self.rng
+        takers = []
+        for i in (0, 1):
+            base = self.pen_order(i)
+            if orders[i]:
+                byid = {p["id"]: p for p in base}
+                first = [byid[k] for k in orders[i] if k in byid]
+                base = first + [p for p in base if p["id"] not in {q["id"] for q in first}]
+            takers.append(base)
+        first = rng.randint(0, 1)
+        sc, kicks, n = [0, 0], [], [0, 0]
+        def kick(i):
+            t = takers[i][n[i] % len(takers[i])]
+            o = self.S[1 - i]
+            gk = o.r()[3]
+            p = max(0.5, min(0.93, 0.77 + (self._pen_skill(t) - 70) / 100 * 0.35 - (gk - 70) / 100 * 0.18))
+            ok = rng.random() < p
+            n[i] += 1
+            sc[i] += ok
+            kicks.append(dict(side=i, player_id=t["id"], name=t.get("name_ar"), scored=bool(ok), n=n[i]))
+        decided = False
+        for rnd in range(5):
+            for i in (first, 1 - first):
+                kick(i)
+                left = [5 - n[0], 5 - n[1]]
+                if sc[0] > sc[1] + left[1] or sc[1] > sc[0] + left[0]:
+                    decided = True
+                    break
+            if decided:
+                break
+        while not decided and sc[0] == sc[1]:                # sudden death
+            for i in (first, 1 - first):
+                kick(i)
+            if sc[0] != sc[1] and n[0] == n[1]:
+                break
+        self.shoot = dict(first=first, kicks=kicks, score=list(sc), winner_side=0 if sc[0] > sc[1] else 1)
+        return self.shoot
 
     @property
     def at_half_time(self):
@@ -493,6 +567,12 @@ class MatchSession:
 
     def finish(self):
         self.advance()
+        if self.ko:
+            if self.needs_extra():
+                self.start_extra_time()
+                self.advance()
+            if self.needs_pens():
+                self.shootout()
         return self.result()
 
     # ---- interventions (take effect on the very next tick; recorded in self.log)
@@ -599,8 +679,8 @@ class MatchSession:
             conceded = S[1 - i].goals
             team_ovr = sum(x["p"]["ovr"] for x in s.all.values()) / len(s.all)
             for pid, x in s.all.items():
-                end = x["off"] if x["off"] is not None else 90
-                mins = max(0, min(90, end) - x["on"])
+                end = x["off"] if x["off"] is not None else (120 if self.et else 90)
+                mins = max(0, min(120 if self.et else 90, end) - x["on"])
                 g = sum(1 for e in events if e["type"] in ("goal", "pen_goal") and e["player_id"] == pid)
                 asst = sum(1 for e in events if e["type"] == "goal" and e["player2_id"] == pid)
                 yc = sum(1 for e in events if e["type"] == "yc" and e["player_id"] == pid)
@@ -631,7 +711,7 @@ class MatchSession:
             team_stats.append(dict(club_id=s.club_id, **st))
         self._res = dict(seed=self.seed, score=(gh, ga), events=events, team_stats=team_stats,
                          players=list(players.values()), motm=top["player_id"],
-                         added=(self.h1 - 45, self.h2 - 90), interventions=list(self.log))
+                         added=(self.h1 - 45, self.h2 - 90), interventions=list(self.log), extra_time=self.et, pens=self.shoot)
         return self._res
 
 

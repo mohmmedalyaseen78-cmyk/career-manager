@@ -193,6 +193,41 @@ class TestMatch(unittest.TestCase):
         al, ab = auto_lineup(db.squad(self.con, a))
         return (dict(club_id=h, lineup=hl, bench=hb), dict(club_id=a, lineup=al, bench=ab))
 
+    def test_extra_time_and_shootout(self):
+        H, Aw = self._teams(1, 2)
+        et = pens = 0
+        for seed in range(150):
+            ms = MatchSession(H, Aw, seed, settings=dict(ko=dict(leg=0, prev=(0, 0))))
+            r = ms.finish()
+            gh, ga = r["score"]
+            if r["extra_time"]:
+                et += 1
+                self.assertGreaterEqual(max([e["minute"] for e in r["events"]] or [0]), 0)
+            else:
+                self.assertNotEqual(gh, ga)                       # only level matches go to extra time
+            if r["pens"]:
+                pens += 1
+                self.assertEqual(gh, ga)
+                a, b = r["pens"]["score"]
+                self.assertNotEqual(a, b)
+                self.assertEqual(r["pens"]["winner_side"], 0 if a > b else 1)
+            else:
+                self.assertNotEqual(gh, ga)
+        self.assertGreater(et, 5)
+        self.assertGreater(pens, 1)
+        # a second leg is level on aggregate -> extra time only when the aggregate is level
+        ms = MatchSession(H, Aw, 5, settings=dict(ko=dict(leg=2, prev=(9, 0))))
+        self.assertFalse(ms.finish()["extra_time"])
+        # user-chosen order is honoured
+        ms = MatchSession(H, Aw, 11, settings=dict(ko=dict(leg=0, prev=(0, 0))))
+        ms.advance()
+        ms.ko = dict(prev=(0, 0))
+        order = [p["id"] for p in ms.pen_order(0)][::-1]
+        ms.et = True
+        sh = ms.shootout([order, None])
+        mine = [k["player_id"] for k in sh["kicks"] if k["side"] == 0]
+        self.assertEqual(mine[:len(order)][:3], order[:3] if len(mine) >= 3 else mine)
+
     def test_consistency_many_matches(self):
         H, Aw = self._teams(1, 2)
         probs = []

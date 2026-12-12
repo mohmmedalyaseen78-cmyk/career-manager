@@ -280,8 +280,13 @@ def start_live(con):
     side = 0 if fx["home_id"] == user else 1
     from .derbies import derby_name
     dn = derby_name(con, fx["home_id"], fx["away_id"])
-    ms = MatchSession(H, A_, seed, settings=dict(variance=1.35) if dn else None, auto=(side != 0, side != 1))
-    return ms, dict(fixture=dict(fx), side=side, derby=dn)
+    from . import comps as _c
+    ko = _c.ko_info(con, fx)
+    cfg = dict(variance=1.35) if dn else {}
+    if ko:
+        cfg["ko"] = ko
+    ms = MatchSession(H, A_, seed, settings=cfg or None, auto=(side != 0, side != 1))
+    return ms, dict(fixture=dict(fx), side=side, derby=dn, ko=ko)
 
 
 def finish_day(con, fixture_id, res):
@@ -386,6 +391,8 @@ def end_of_season(con):
     """Run end_season then the offseason. Returns summary."""
     from . import comps
     comps.record_honours_and_qualifiers(con)
+    from . import news
+    news.season_end(con)
     seen = []
     ns = S.end_season(con, on_season_stats=lambda rows: seen.extend([tuple(r) for r in rows]))
     rep = offseason(con, seen)

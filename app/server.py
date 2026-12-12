@@ -14,7 +14,7 @@ if getattr(sys, "frozen", False):
 sys.path.insert(0, ROOT)
 from engine.stadiums_ar import stadium_of
 from engine.derbies import derby_name
-from engine import devplan as DV, listing as LS
+from engine import devplan as DV, listing as LS, news as NW
 from engine import attrs as A, comps, db, jobs as J, manager as M, negotiation as N, play as P, season as S  # noqa: E402
 from engine.career import CareerManager  # noqa: E402
 
@@ -128,23 +128,11 @@ class Game:
         season, user = info["season"], info["club_id"]
         lid = J.league_of(self.con, user)
         n = []
-        last = self.con.execute("SELECT MAX(f.date) FROM fixtures f WHERE f.played=1 AND f.league_id=?", (lid,)).fetchone()[0]
-        if last:
-            rows = self.con.execute("SELECT f.home_id,f.away_id,r.hg,r.ag FROM results r JOIN fixtures f ON f.id=r.fixture_id "
-                                    "WHERE f.league_id=? AND f.date=? ORDER BY ABS(r.hg-r.ag) DESC, r.hg+r.ag DESC", (lid, last)).fetchall()
-            for r in rows[:2]:
-                w, l = (r["home_id"], r["away_id"]) if r["hg"] >= r["ag"] else (r["away_id"], r["home_id"])
-                n.append(dict(kind="نتيجة", title=f"{self.cname(w)} يتفوّق على {self.cname(l)}" if r["hg"] != r["ag"] else f"تعادل {self.cname(r['home_id'])} و{self.cname(r['away_id'])}",
-                              line=f"{r['hg']} - {r['ag']}"))
-        sc = self.con.execute("SELECT s.player_id,s.goals,s.club_id FROM player_season_stats s JOIN fixtures f ON 1=0 WHERE 0").fetchall() if False else \
-            self.con.execute("SELECT player_id,goals,club_id FROM player_season_stats WHERE season=? ORDER BY goals DESC LIMIT 1", (season,)).fetchall()
-        for r in sc:
-            p = self.get_player(r["player_id"])
-            if p and r["goals"] > 0:
-                n.append(dict(kind="هدّافون", title=f"{p['name_ar']} يتصدر الهدافين", line=f"{r['goals']} أهداف مع {self.cname(r['club_id'])}"))
-        tb = S.table(self.con, season, lid)
-        if tb and tb[0]["p"] > 0:
-            n.append(dict(kind="ترتيب", title=f"{self.cname(tb[0]['club_id'])} في الصدارة", line=f"{tb[0]['pts']} نقطة بعد {tb[0]['p']} مباراة"))
+        lp = self.con.execute("SELECT f.home_id,f.away_id,f.played FROM fixtures f WHERE f.season=? AND f.comp='euro_l' AND (f.home_id=? OR f.away_id=?) ORDER BY f.round", (season, user, user)).fetchall()
+        if lp and any(not r["played"] for r in lp):
+            hm = [self.cname(r["away_id"]) for r in lp if r["home_id"] == user]
+            aw = [self.cname(r["home_id"]) for r in lp if r["away_id"] == user]
+            n.append(dict(kind="قرعة", title=f"قرعة دوري أبطال أوروبا: ثمانية خصوم مختلفون لناديك", line=f"على أرضك: {'، '.join(hm)}  ·  خارج أرضك: {'، '.join(aw)}"))
         bc = J.board_confidence(self.con)
         if bc["played"] >= 5 and bc["value"] < 35:
             n.insert(0, dict(kind="الإدارة", title="الإدارة قلقة من النتائج", line="إن استمر الوضع ستُخفَّض ميزانية الانتقالات نهاية الموسم"))
@@ -156,6 +144,12 @@ class Game:
         for o in J.pending_offers(self.con):
             n.append(dict(kind="مدربون", title=f"{o['payload']['club']['name']} يرغب بالتعاقد معك", line="راجع العروض في مكتب النادي"))
         return n
+
+    def feed(self, b):
+        items, more = NW.page(self.con, b.get("before"), 20, b.get("kind") or None)
+        if not b.get("before") and not b.get("kind"):
+            items = [dict(x, id=0, date=None, pri=2) for x in self.news()] + items
+        return dict(items=items, more=more, kinds=list(NW.KINDS) + ["صفقات", "ناديك"])
 
     def home(self):
         c = self.con
@@ -360,7 +354,10 @@ class Game:
                     f["home"], f["away"] = self.cname(f["home"]), self.cname(f["away"])
                     f["winner"] = self.cname(f["winner"]) if f["winner"] else None
             grp = [[dict(x, club=self.cname(x["club_id"]), me=x["club_id"] == info["club_id"]) for x in t] for t in v.get("groups", [])]
-            out.append(dict(id=ci["league_id"], name=ci["name"], kind=ci["comp"], rounds=v["rounds"], groups=grp))
+            tab = [dict(x, club=self.cname(x["club_id"]), me=x["club_id"] == info["club_id"]) for x in v.get("table", [])]
+            mine = [dict(round=rd["round"], date=f["date"], home=f["home"] == self.cname(info["club_id"]), opp=f["away"] if f["home"] == self.cname(info["club_id"]) else f["home"], hg=f["hg"], ag=f["ag"])
+                    for rd in v["rounds"] for f in rd["fixtures"] if self.cname(info["club_id"]) in (f["home"], f["away"])] if tab else []
+            out.append(dict(id=ci["league_id"], name=ci["name"], kind=ci["comp"], rounds=v["rounds"], groups=grp, table=tab, mine=mine))
         hon = [dict(season=r[0], comp=r[1], text=r[2], won=r[3]) for r in self.con.execute("SELECT season,comp_name,result,won FROM club_honours ORDER BY season DESC")]
         return dict(items=out, honours=hon, status=[dict(comp=a, text=b, won=c) for a, b, c in comps.user_status(self.con, info["club_id"], info["season"])])
 
@@ -388,6 +385,7 @@ class Game:
             return dict(finished=True, home=self.home())
         P.post_day(self.con, sm)
         comps.advance(self.con)
+        NW.after_day(self.con, sm["date"])
         P.expire_incoming(self.con)
         LS.generate_loans(self.con)
         P.generate_incoming(self.con)
@@ -457,7 +455,17 @@ class Game:
             comp = self.comp_name(lid) or (self.con.execute("SELECT COALESCE(name_ar,name) FROM world.leagues WHERE id=?", (lid,)).fetchone() or [None])[0]
         return dict(derby=meta.get("derby"), style=ms.style, venue=self.venue(ms.S[0].club_id), comp=comp, round=fx.get("round") if isinstance(fx, dict) else None, minute=ms.minute, finished=ms.finished, half=ms.at_half_time, score=list(ms.score()), side=meta["side"],
                     sides=[self._side_view(ms, 0), self._side_view(ms, 1)], events=ev, n_events=len(ms.events),
-                    max_subs=ms.cfg["max_subs"], formations=list(P.FORMATIONS))
+                    max_subs=ms.cfg["max_subs"], formations=list(P.FORMATIONS), **self._ko_state(ms, meta))
+
+    def _ko_state(self, ms, meta):
+        ko = meta.get("ko")
+        if not ko:
+            return dict(ko=None)
+        d = dict(ko=dict(leg=ko["leg"], prev=list(ko["prev"])), et=ms.et, need_et=ms.needs_extra(), need_pens=ms.needs_pens(), pens=ms.shoot)
+        if d["need_pens"] or ms.shoot:
+            i = meta["side"]
+            d["pen_default"] = [dict(id=p["id"], name=p.get("name_ar"), pos=p["pos"], pen=int(ms._pen_skill(p))) for p in ms.pen_order(i)]
+        return d
 
     def match_advance(self, b):
         ms, meta = self.live
@@ -466,11 +474,12 @@ class Game:
         if mode == "event":
             ms.advance(stop_on_event=True)
         elif mode == "half":
-            ms.advance(until=45 if ms.minute < 45 else 90)
+            hi = 120 if ms.et else 90
+            ms.advance(until=45 if ms.minute < 45 else hi)
         elif mode == "end":
             ms.advance()
         else:
-            ms.advance(until=min(90, ms.minute + int(b.get("minutes", 5))))
+            ms.advance(until=min(120 if ms.et else 90, ms.minute + int(b.get("minutes", 5))))
         return self.match_state(int(b.get("from", n0)))
 
     def match_act(self, b):
@@ -487,14 +496,20 @@ class Game:
             r = ms.set_formation(side, b["formation"])
         elif a == "fill":
             r = ms.fill_vacancy(side, int(b["in"]))
+        elif a == "et":
+            r = "ok" if ms.start_extra_time() else "no"
+        elif a == "pens":
+            if ms.needs_pens():
+                orders = [None, None]
+                orders[side] = [int(x) for x in b.get("order", [])]
+                ms.shootout(orders)
         st = self.match_state(int(b.get("from", len(ms.events))))
         st["result"] = r
         return st
 
     def match_commit(self):
         ms, meta = self.live
-        if not ms.finished:
-            ms.advance()
+        ms.finish()                              # no-op when already played out; completes extra time / shoot-out if skipped
         res = ms.result()
         sm = P.finish_day(self.con, meta["fixture"]["id"], res)
         self.live = None
@@ -503,7 +518,10 @@ class Game:
         ts = [json.loads(r[0]) for r in self.con.execute("SELECT stats FROM match_team_stats WHERE fixture_id=? ORDER BY rowid", (fid,))] if False else res["team_stats"]
         players = sorted(res["players"], key=lambda p: -p["rating"])[:5]
         pn = {p["player_id"]: (self.get_player(p["player_id"]) or {}).get("name_ar", "?") for p in players}
-        out["report"] = dict(score=list(res["score"]), home=self.cname(meta["fixture"]["home_id"]), away=self.cname(meta["fixture"]["away_id"]),
+        ko = meta.get("ko")
+        pn_ = res.get("pens")
+        out["report"] = dict(et=bool(res.get("extra_time")), pens=dict(score=pn_["score"], winner=pn_["winner_side"]) if pn_ else None,
+                             agg=[res["score"][0] + ko["prev"][0], res["score"][1] + ko["prev"][1]] if ko and ko["leg"] == 2 else None, score=list(res["score"]), home=self.cname(meta["fixture"]["home_id"]), away=self.cname(meta["fixture"]["away_id"]),
                              team_stats=res["team_stats"], top=[dict(name=pn[p["player_id"]], rating=p["rating"], goals=p["goals"], assists=p["assists"]) for p in players],
                              motm=(self.get_player(res["motm"]) or {}).get("name_ar"))
         return out
@@ -776,7 +794,7 @@ def route(g, ep, q, b):
         "season/end": lambda: g.season_end(), "archive": lambda: g.archive(),
         "offers": lambda: g.offers(), "offer/act": lambda: g.offer_act(int(b["id"]), b["act"]),
         "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "presets": lambda: g.presets(b), "list/get": lambda: g.list_get(), "list/set": lambda: g.list_set(b), "loanoffer": lambda: g.loan_act(b), "dev/overview": lambda: DV.overview(g.con), "dev/player": lambda: g.dev_player(int(b["id"])), "dev/plan": lambda: g.dev_plan(b), "dev/period": lambda: g.dev_period(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
-        "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()),
+        "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()), "feed": lambda: g.feed(b),
     }
     if ep not in table:
         return dict(error="unknown endpoint " + ep)

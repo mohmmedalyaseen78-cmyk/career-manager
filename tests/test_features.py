@@ -38,8 +38,13 @@ class TestFeatures(unittest.TestCase):
         else:
             self.fail("season never finished")
         c = self.call("cups", get=True)
-        self.assertEqual(sum(1 for i in c["items"] if i["kind"] == "euro_g"), 2)       # CL and EL group stages
+        kinds = [i["kind"] for i in c["items"]]
+        self.assertEqual((kinds.count("euro_l"), kinds.count("euro_g")), (1, 1))      # CL league phase, EL groups
         for it in c["items"]:
+            if it["kind"] == "euro_l":
+                self.assertEqual(len(it["table"]), 36)
+                self.assertTrue(all(x["p"] == 8 for x in it["table"]))
+                continue
             if it["kind"] == "euro_g":
                 self.assertEqual(len(it["groups"]), 4)
                 continue
@@ -51,10 +56,18 @@ class TestFeatures(unittest.TestCase):
         euro_clubs = set()
         for r in g.execute("SELECT home_id,away_id FROM fixtures WHERE league_id>=2000"):
             euro_clubs.update(r)
-        self.assertLessEqual(len(euro_clubs), 32)
+        self.assertLessEqual(len(euro_clubs), 52)       # 36 in the CL + 16 in the EL
         self.assertGreater(len(euro_clubs), 8)
+        fd = self.call("feed", {})
+        self.assertTrue(len(fd["items"]) > 5)
+        old = fd["items"][-1]["id"]
+        pg = self.call("feed", {"before": old, "kind": "نتيجة"})
+        self.assertTrue(all(x["kind"] == "نتيجة" and x["id"] < old for x in pg["items"]))
         e = self.call("season/end")
         self.assertNotIn("error", e, e)
+        aw = g.execute("SELECT value FROM news_kv WHERE key LIKE 'awards_%'").fetchone()
+        self.assertIsNotNone(aw)
+        self.assertEqual(set(json.loads(aw[0])), {"ballon", "gk", "young"})
         c2 = self.call("cups", get=True)
         self.assertEqual(sum(1 for i in c2["items"] if i["kind"] == "cup"), 5)
         self.assertTrue(c2["honours"])
