@@ -321,10 +321,19 @@ def offseason(con, on_rows):
     plans = get_plans(con)
     matches = 38.0
     rows = con.execute("SELECT id,pos,birth_date,ovr,potential,growth,attrs,club_id,contract_end,wage,injury_days,morale "
-                       "FROM v_player WHERE club_id IS NOT NULL").fetchall()
+                       "FROM v_player WHERE club_id IS NOT NULL AND (club_id>0 OR club_id=-2)").fetchall()
     upd = []
+    retired = 0
     for r in rows:
         age = new_season - int(r["birth_date"][:4]) - 1  # age during the season that just ended
+        if r["club_id"] != user and age >= 30:
+            pr = {30: .05, 31: .14, 32: .30, 33: .50, 34: .72}.get(age, .93)
+            if r["ovr"] >= 80:
+                pr *= 0.5
+            if rng.random() < pr:                      # AI clubs release / retire their old players
+                upd.append((r["id"], -1, r["ovr"], r["potential"], r["attrs"], 0, 0, new_season, 70, 100, 70, 0, 0))
+                retired += 1
+                continue
         st = stats.get(r["id"])
         share = min(1.0, (st[3] / 90.0) / matches) if st else 0.0
         avg = (st[6] / st[7]) if st and st[7] else 0.0
@@ -334,7 +343,7 @@ def offseason(con, on_rows):
             cq += {"low": -0.08, "normal": 0.0, "high": 0.10}[tr["intensity"]] + (0.10 if tr["focus"] == "youth" and age <= 21 else 0)
         ovr = T.season_development(r["ovr"], r["potential"], age, r["growth"] or 1, share, avg, min(0.95, cq), r["morale"], r["injury_days"], 0.8, rng)
         pot = max(ovr, T.update_potential(r["ovr"], r["potential"], age, share, rng))
-        if r["club_id"] == user:
+        if r["club_id"] == user or r["club_id"] == -2:
             ovr = r["ovr"]                       # the user's squad develops week by week (devplan), not once a year
             pot = max(ovr, pot)
         d = ovr - r["ovr"]
@@ -371,10 +380,26 @@ def offseason(con, on_rows):
     country = {r[0]: r[1] for r in con.execute("SELECT c.id,l.country FROM world.clubs c JOIN world.leagues l ON l.id=c.league_id")}
     cnt = {r[0]: r[1] for r in con.execute("SELECT club_id,COUNT(*) FROM v_player WHERE club_id IS NOT NULL GROUP BY club_id")}
     new = 0
+    lvl = {}
+    for cid, in [(c,) for c in country]:
+        top = [r[0] for r in con.execute("SELECT ovr FROM v_player WHERE club_id=? ORDER BY ovr DESC LIMIT 14", (cid,))]
+        lvl[cid] = sum(top) / len(top) if top else 62
     with con:
         for cid, ctry in country.items():
             for _ in range(max(0, 23 - cnt.get(cid, 0))):
-                y = T.generate_youth(rng, used, new_season, cid, ctry, next_id=nid)
+                if cid == user:
+                    y = T.generate_youth(rng, used, new_season, cid, ctry, next_id=nid)
+                else:
+                    roll = rng.random()
+                    if roll < 0.55:
+                        y = T.generate_youth(rng, used, new_season, cid, ctry, next_id=nid)
+                    elif roll < 0.97:
+                        y = T.generate_player(rng, used, new_season, cid, ctry, lvl[cid], "established")
+                    elif roll < 0.995:
+                        y = T.generate_player(rng, used, new_season, cid, ctry, lvl[cid], "talent")
+                    else:
+                        y = T.generate_player(rng, used, new_season, cid, ctry, lvl[cid], "star")
+                    y["id"] = nid
                 nid += 1
                 cols = list(y)
                 con.execute(f"INSERT INTO gen_players({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [y[c] for c in cols])
@@ -384,7 +409,7 @@ def offseason(con, on_rows):
     if sc:
         f = N.get_finance(con, user)
         N._set_finance(con, user, max(0, f["transfer_budget"] - sc))
-    return dict(developed=len(upd), new_talents=new, loans_returned=loans)
+    return dict(developed=len(upd), retired=retired, new_talents=new, loans_returned=loans)
 
 
 def end_of_season(con):
@@ -396,6 +421,11 @@ def end_of_season(con):
     seen = []
     ns = S.end_season(con, on_season_stats=lambda rows: seen.extend([tuple(r) for r in rows]))
     rep = offseason(con, seen)
+    from . import db as _db
+    _db.reset_season_cache()
+    _db._SEASON['s'] = con.execute('SELECT season FROM career_info').fetchone()[0]
+    from . import academy
+    academy.refill(con)
     purge_injuries(con, con.execute("SELECT season FROM career_info").fetchone()[0])
     comps.ensure_season(con)
     J.season_reputation_update(con)

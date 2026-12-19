@@ -189,7 +189,7 @@ class MatchSession:
         self.ko = self.cfg.get("ko")        # {"prev": (home_goals_in_first_leg, away_goals_in_first_leg)} when the tie must be settled
         self.et, self.shoot = False, None
         var = self.cfg.get("variance", 1.0)
-        self.dayform = [math.exp(self.rng.gauss(0, 0.10 * var)) for _ in (0, 1)]   # every team has good and bad days
+        self.dayform = [math.exp(self.rng.gauss(0, 0.20 * var)) for _ in (0, 1)]   # every team has good and bad days
         self.openness = math.exp(self.rng.gauss(0, 0.13 * var))                    # some matches are open, some are cagey
         for i_, s_ in enumerate(self.S):
             cx = next((x for x in s_.on if x["p"]["id"] == s_.captain), None)
@@ -350,7 +350,7 @@ class MatchSession:
                 a.stats["on_target"] += 1
             return
         p_ot = min(0.5, max(0.2, 0.34 + (fin - 60) / 400))
-        p_goal_ot = 0.30 * math.exp((shooter["eff"] - ogk) / 55) * math.exp((att - odfn) / 120)
+        p_goal_ot = 0.30 * math.exp((shooter["eff"] - ogk) / 120) * math.exp((att - odfn) / 260)
         q = 1.0
         if o.tactics["mentality"] == "defensive":
             q *= 0.93
@@ -477,7 +477,7 @@ class MatchSession:
             att, mid, dfn, gk = a.r()
             oatt, omid, odfn, ogk = o.r()
             tired = self._tired(a, minute)
-            lam = 13.2 * math.exp((att - tired - odfn) / 38 + (mid - tired * 0.6 - omid) / 60) * (cfg["home_adv"] if i == 0 else 1.0)
+            lam = 13.2 * math.exp((att - tired - odfn) / 105 + (mid - tired * 0.6 - omid) / 160) * (cfg["home_adv"] if i == 0 else 1.0)
             lam *= self.dayform[i] * self.openness * math.exp(0.005 * (a.tactics["tempo"] + o.tactics["tempo"] - 100))
             lam *= {"attacking": 1.07, "defensive": 0.93}.get(a.tactics["mentality"], 1.0)   # own intent: more / fewer attempts
             if o.tactics["mentality"] == "defensive":
@@ -504,14 +504,14 @@ class MatchSession:
                 a.stats["fouls"] += 1
                 defs = [x for x in a.on if x["slot"] != "GK"]
                 if defs:
-                    cm = _pick(rng, defs, [x["p"]["attrs"][A.IDX["aggression"]] + DEF_W[x["slot"]] * 30
-                                           for x in defs])
+                    cm = _pick(rng, defs, [(x["p"]["attrs"][A.IDX["aggression"]] + DEF_W[x["slot"]] * 30)
+                                           * (0.5 if a.yellow.get(x["p"]["id"]) else 1.0) for x in defs])
                     r = rng.random()
-                    if r < 0.004:
+                    if r < 0.0025:
                         a.stats["rc"] += 1
                         self._ev(shown, "rc", i, cm["p"])
                         a.remove(cm, shown)
-                    elif r < 0.004 + 0.14 * (cm["p"]["attrs"][A.IDX["aggression"]] / 60):
+                    elif r < 0.0025 + 0.14 * (cm["p"]["attrs"][A.IDX["aggression"]] / 60) * (0.4 if a.yellow.get(cm["p"]["id"]) else 1.0):
                         pid = cm["p"]["id"]
                         a.yellow[pid] = a.yellow.get(pid, 0) + 1
                         a.stats["yc"] += 1

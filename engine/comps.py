@@ -7,11 +7,19 @@ from datetime import date, timedelta
 from .fixtures import round_date
 
 CUP_BASE = 1000      # league_id of a country's cup = 1000 + index (countries sorted)
-EURO = {"CL": 2000, "EL": 2001}
-EURO_NAME = {"CL": "دوري أبطال أوروبا", "EL": "الدوري الأوروبي"}
+EURO = {"CL": 2000, "EL": 2001, "ECL": 2002}
+EURO_NAME = {"CL": "دوري أبطال أوروبا", "EL": "الدوري الأوروبي", "ECL": "دوري المؤتمر الأوروبي"}
 CUP_NAME_AR = {"England": "كأس إنجلترا", "Spain": "كأس إسبانيا", "Germany": "كأس ألمانيا", "Italy": "كأس إيطاليا", "France": "كأس فرنسا"}
 CL_QUOTA = {"England": 8, "Spain": 7, "Germany": 7, "Italy": 7, "France": 7}      # 36 clubs in the league phase
-EL_QUOTA = {"England": 4, "Spain": 3, "Germany": 3, "Italy": 3, "France": 3}
+EL_QUOTA = {"England": 4, "Spain": 4, "Germany": 4, "Italy": 4, "France": 4}      # 20 clubs
+ECL_QUOTA = {"England": 4, "Spain": 4, "Germany": 4, "Italy": 4, "France": 4}     # 20 clubs
+_ST_CL = [("الملحق", 8), ("دور الـ16", 8), ("ربع النهائي", 4), ("نصف النهائي", 2), ("النهائي", 1)]
+_ST_EL = [("الملحق", 4), ("ربع النهائي", 4), ("نصف النهائي", 2), ("النهائي", 1)]
+# key -> league-phase id, clubs going straight to the knockout, play-off places (rank range), stage names, first round, offset
+CFG = {"CL": dict(lid=2100, direct=8, po=(8, 24), stages=_ST_CL, first=6, off=4),
+       "EL": dict(lid=2101, direct=4, po=(4, 12), stages=_ST_EL, first=7, off=5),
+       "ECL": dict(lid=2102, direct=4, po=(4, 12), stages=_ST_EL, first=8, off=6)}
+KEY_OF_LP = {v["lid"]: k for k, v in CFG.items()}
 ROUND_NAME = {1: "النهائي", 2: "نصف النهائي", 4: "ربع النهائي", 8: "دور الـ16", 16: "دور الـ32", 32: "دور الـ64"}
 
 SQL = """
@@ -44,16 +52,17 @@ def _qualifiers(con, season):
     stored = con.execute("SELECT value FROM comp_kv WHERE key=?", (f"euro_{season}",)).fetchone() if _has_kv(con) else None
     if stored:
         d = json.loads(stored[0])
-        return d["CL"], d["EL"]
-    cl, el = [], []
+        return d["CL"], d["EL"], d.get("ECL", [])
+    cl, el, ecl = [], [], []
     for ctry in _countries(con):
         t1 = [r[0] for r in con.execute(
             "SELECT c.id FROM world.clubs c JOIN world.leagues l ON l.id=c.league_id JOIN club_season cs ON cs.club_id=c.id AND cs.season=? "
             "WHERE l.country=? AND l.tier=1 AND cs.league_id=l.id ORDER BY c.reputation DESC", (season, ctry))]
-        q1, q2 = CL_QUOTA[ctry], EL_QUOTA[ctry]
+        q1, q2, q3 = CL_QUOTA[ctry], EL_QUOTA[ctry], ECL_QUOTA[ctry]
         cl += t1[:q1]
         el += t1[q1:q1 + q2]
-    return cl, el
+        ecl += t1[q1 + q2:q1 + q2 + q3]
+    return cl, el, ecl
 
 
 def _has_kv(con):
@@ -77,13 +86,10 @@ def ensure_season(con):
             if len(clubs) < 4:
                 continue
             _make_knockout(con, season, "cup", CUP_BASE + idx, CUP_NAME_AR.get(ctry, "كأس " + ctry), clubs, rng, 4, 5, 3, seeded_byes=True)
-        cl, el = _qualifiers(con, season)
-        if len(cl) >= 12:
-            _make_league_phase(con, season, cl, rng)
-        elif len(cl) >= 4:
-            _make_groups(con, season, "CL", cl, rng, 6, 4)
-        if len(el) >= 4:
-            _make_groups(con, season, "EL", el, rng, 7, 5)
+        cl, el, ecl = _qualifiers(con, season)
+        for key, ids in (("CL", cl), ("EL", el), ("ECL", ecl)):
+            if len(ids) >= 12:
+                _make_league_phase(con, season, key, ids, rng)
     return True
 
 
@@ -196,7 +202,7 @@ def _edge_colour(edges, rng, tries=40):
     raise RuntimeError("could not schedule the league phase")
 
 
-def _make_league_phase(con, season, ids, rng):
+def _make_league_phase(con, season, key, ids, rng):
     """New-format Champions League: one table of 36, 8 games each (4 home, 4 away) against opponents drawn from 4 pots."""
     rep = {r[0]: (r[1], r[2]) for r in con.execute("SELECT c.id,c.reputation,l.country FROM world.clubs c JOIN world.leagues l ON l.id=c.league_id")}
     ids = sorted(ids, key=lambda c: -rep[c][0])
@@ -208,9 +214,10 @@ def _make_league_phase(con, season, ids, rng):
         raise RuntimeError("league phase needs at least 12 clubs")
     edges = _lp_draw(pots, country, rng)
     cols, ncol = _edge_colour(edges, rng)
-    lid = GROUP_BASE
-    dates = _dates(season, ncol, 6, LP_ROUNDS_GAP, 4)
-    con.execute("INSERT INTO comp_info VALUES(?,?,?,?,?,?)", (season, "euro_l", lid, EURO_NAME["CL"] + " — مرحلة الدوري", ncol, json.dumps(dates)))
+    cfg = CFG[key]
+    lid = cfg["lid"]
+    dates = _dates(season, ncol, cfg["first"], LP_ROUNDS_GAP, cfg["off"])
+    con.execute("INSERT INTO comp_info VALUES(?,?,?,?,?,?)", (season, "euro_l", lid, EURO_NAME[key] + " — مرحلة الدوري", ncol, json.dumps(dates)))
     con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"lp_{season}_{lid}", json.dumps(ids)))
     con.executemany("INSERT INTO fixtures(season,league_id,comp,round,date,home_id,away_id) VALUES(?,?,?,?,?,?,?)",
                     [(season, lid, "euro_l", c + 1, dates[c], h, a) for (h, a), c in zip(edges, cols)])
@@ -237,15 +244,18 @@ def lp_table(con, season, lid):
 def _start_playoff(con, season, seed, lci):
     """After the league phase: 1-8 go straight to the round of 16, 9-24 play the play-off (two legs), 25+ are out."""
     lid = lci["league_id"]
-    if con.execute("SELECT 1 FROM comp_info WHERE season=? AND league_id=?", (season, EURO["CL"])).fetchone():
+    key = KEY_OF_LP[lid]
+    cfg = CFG[key]
+    kl = EURO[key]
+    if con.execute("SELECT 1 FROM comp_info WHERE season=? AND league_id=?", (season, kl)).fetchone():
         return 0
     tb = [x["club_id"] for x in lp_table(con, season, lid)]
-    direct, po = tb[:8], tb[8:24]
+    direct, po = tb[:cfg["direct"]], tb[cfg["direct"]:cfg["po"][1]]
     clubs = []
     for i in range(len(po) // 2):                                  # 9v24, 10v23 ...; the seeded side hosts the second leg
         clubs += [po[len(po) - 1 - i], po[i]]
     rng = random.Random(f"{seed}:{season}:po")
-    stages = 5
+    stages = len(cfg["stages"])
     rounds = 2 * (stages - 1) + 1
     d = date.fromisoformat(json.loads(lci["dates"])[-1]) + timedelta(days=21)
     dates = []
@@ -254,10 +264,10 @@ def _start_playoff(con, season, seed, lci):
         d += timedelta(days=21)
     dates.append((d + timedelta(days=7)).isoformat())
     with con:
-        con.execute("INSERT INTO comp_info VALUES(?,?,?,?,?,?)", (season, "euro", EURO["CL"], EURO_NAME["CL"], rounds, json.dumps(dates)))
-        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"direct_{season}_{EURO['CL']}", json.dumps(dict(direct=direct, rank={c: i + 1 for i, c in enumerate(tb)}))))
-        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"stages_{season}_{EURO['CL']}", json.dumps([("الملحق", 8), ("دور الـ16", 8), ("ربع النهائي", 4), ("نصف النهائي", 2), ("النهائي", 1)])))
-        _insert_round(con, season, "euro", EURO["CL"], 1, dates[0], clubs, [], rng)
+        con.execute("INSERT INTO comp_info VALUES(?,?,?,?,?,?)", (season, "euro", kl, EURO_NAME[key], rounds, json.dumps(dates)))
+        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"direct_{season}_{kl}", json.dumps(dict(direct=direct, rank={c: i + 1 for i, c in enumerate(tb)}))))
+        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"stages_{season}_{kl}", json.dumps(cfg["stages"])))
+        _insert_round(con, season, "euro", kl, 1, dates[0], clubs, [], rng)
     return len(po) // 2
 
 
@@ -561,7 +571,8 @@ def user_status(con, club_id, season):
             for pos, x in enumerate(tb, 1):
                 if x["club_id"] == club_id:
                     done = not con.execute("SELECT 1 FROM fixtures WHERE season=? AND league_id=? AND played=0", (season, lid)).fetchone()
-                    how = "مباشرة إلى دور الـ16" if pos <= 8 else "إلى الملحق" if pos <= 24 else "خرج"
+                    cfg = CFG[KEY_OF_LP[lid]]
+                    how = "مباشرة إلى الأدوار الإقصائية" if pos <= cfg["direct"] else "إلى الملحق" if pos <= cfg["po"][1] else "خرج"
                     out.append((ci["name"], (f"{how} — المركز {pos} من {len(tb)}" if done else f"المركز {pos} من {len(tb)}"), 0))
             continue
         if ci["comp"] == "euro_g":
@@ -605,12 +616,26 @@ def record_honours_and_qualifiers(con):
             con.execute("INSERT OR REPLACE INTO club_honours VALUES(?,?,?,?)", (season, name, txt, won))
     # European places for next season from this season's final tables (S.table ordering)
     from . import season as S
-    cl, el = [], []
+    cl, el, ecl = [], [], []
     for ctry in _countries(con):
         t1 = con.execute("SELECT id FROM world.leagues WHERE country=? AND tier=1", (ctry,)).fetchone()[0]
         order = [r["club_id"] for r in S.table(con, season, t1)]
-        q1, q2 = CL_QUOTA[ctry], EL_QUOTA[ctry]
+        q1, q2, q3 = CL_QUOTA[ctry], EL_QUOTA[ctry], ECL_QUOTA[ctry]
         cl += order[:q1]
         el += order[q1:q1 + q2]
+        ecl += order[q1 + q2:q1 + q2 + q3]
     with con:
-        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"euro_{season + 1}", json.dumps({"CL": cl, "EL": el})))
+        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (f"euro_{season + 1}", json.dumps({"CL": cl, "EL": el, "ECL": ecl})))
+
+
+def draw_date(con, season, lid):
+    ci = con.execute("SELECT dates FROM comp_info WHERE season=? AND league_id=?", (season, lid)).fetchone()
+    return date.fromisoformat(json.loads(ci["dates"])[0]) - timedelta(days=3) if ci else None
+
+
+def draw_open(con, season, lid, today=None):
+    """The league-phase draw is revealed 3 days before the first match."""
+    if today is None:
+        today = con.execute("SELECT cur_date FROM career_info").fetchone()[0]
+    d = draw_date(con, season, lid)
+    return d is not None and str(today) >= d.isoformat()

@@ -111,7 +111,7 @@ class TestDev(unittest.TestCase):
         r = self.call("dev/player", dict(id=p["id"]))
         self.assertIn("attrs", r); self.assertTrue(r["options"])
         o = self.call("dev/overview")
-        self.assertEqual(len(o["players"]), len(db.squad(self.con, self.con.execute("SELECT club_id FROM career_info").fetchone()[0])))
+        self.assertEqual(len(o["players"]), len(db.squad(self.con, self.con.execute("SELECT club_id FROM career_info").fetchone()[0])) + len(db.squad(self.con, -2)))
         self.assertEqual(self.call("dev/period", dict(weeks=8))["period"], 8)
         self.assertIn("error", self.call("dev/period", dict(weeks=5)))
 

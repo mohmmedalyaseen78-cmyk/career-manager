@@ -39,11 +39,14 @@ class TestFeatures(unittest.TestCase):
             self.fail("season never finished")
         c = self.call("cups", get=True)
         kinds = [i["kind"] for i in c["items"]]
-        self.assertEqual((kinds.count("euro_l"), kinds.count("euro_g")), (1, 1))      # CL league phase, EL groups
+        self.assertEqual((kinds.count("euro_l"), kinds.count("euro_g")), (3, 0))      # CL league phase, EL groups
         for it in c["items"]:
             if it["kind"] == "euro_l":
-                self.assertEqual(len(it["table"]), 36)
+                self.assertIn(len(it["table"]), (36, 20))
                 self.assertTrue(all(x["p"] == 8 for x in it["table"]))
+                last = it["rounds"][-1]
+                self.assertEqual(len(last["fixtures"]), 1)
+                self.assertTrue(last["fixtures"][0]["winner"])
                 continue
             if it["kind"] == "euro_g":
                 self.assertEqual(len(it["groups"]), 4)
@@ -56,7 +59,7 @@ class TestFeatures(unittest.TestCase):
         euro_clubs = set()
         for r in g.execute("SELECT home_id,away_id FROM fixtures WHERE league_id>=2000"):
             euro_clubs.update(r)
-        self.assertLessEqual(len(euro_clubs), 52)       # 36 in the CL + 16 in the EL
+        self.assertLessEqual(len(euro_clubs), 76)       # 36 in the CL + 16 in the EL
         self.assertGreater(len(euro_clubs), 8)
         fd = self.call("feed", {})
         self.assertTrue(len(fd["items"]) > 5)

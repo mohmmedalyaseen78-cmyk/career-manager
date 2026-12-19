@@ -234,6 +234,8 @@ def end_season(con, on_season_stats=None):
                         rows)
         con.executemany("INSERT INTO standings(season,league_id,club_id) VALUES(?,?,?)", st)
         con.execute("UPDATE career_info SET season=?, cur_date=?", (ns, season_start(ns).isoformat()))
+        from . import db as _db
+        _db._SEASON["s"] = ns
         if on_season_stats:
             on_season_stats(con.execute("SELECT player_id,club_id,apps,minutes,goals,assists,rating_sum,rated "
                                         "FROM player_season_stats WHERE season=?", (season,)).fetchall())

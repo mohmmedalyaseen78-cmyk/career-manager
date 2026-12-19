@@ -61,6 +61,9 @@ class Game:
             d["pot"] = p["potential"]
         if detail:
             d["attrs"] = dict(zip(A.ATTRS, at))
+            own_pos = {p["pos"], *d["pos2"]}
+            d["positions"] = [dict(pos=q, ovr=v, natural=q in own_pos) for q, v in
+                              sorted(((q, A.ovr_at(at, q)) for q in A.WEIGHTS), key=lambda t: -t[1]) if q in own_pos or v >= p["ovr"] - 10][:9]
         return d
 
     def get_player(self, pid):
@@ -81,6 +84,10 @@ class Game:
         J.ensure_schema(self.con)
         M.ensure_profile(self.con)
         comps.ensure_season(self.con)
+        from engine import academy as AC
+        AC.ensure(self.con)
+        if not self.con.execute("SELECT 1 FROM academy").fetchone():
+            AC.refill(self.con)
         return self.home()
 
     def new_career(self, club_id, name):
@@ -128,11 +135,6 @@ class Game:
         season, user = info["season"], info["club_id"]
         lid = J.league_of(self.con, user)
         n = []
-        lp = self.con.execute("SELECT f.home_id,f.away_id,f.played FROM fixtures f WHERE f.season=? AND f.comp='euro_l' AND (f.home_id=? OR f.away_id=?) ORDER BY f.round", (season, user, user)).fetchall()
-        if lp and any(not r["played"] for r in lp):
-            hm = [self.cname(r["away_id"]) for r in lp if r["home_id"] == user]
-            aw = [self.cname(r["home_id"]) for r in lp if r["away_id"] == user]
-            n.append(dict(kind="قرعة", title=f"قرعة دوري أبطال أوروبا: ثمانية خصوم مختلفون لناديك", line=f"على أرضك: {'، '.join(hm)}  ·  خارج أرضك: {'، '.join(aw)}"))
         bc = J.board_confidence(self.con)
         if bc["played"] >= 5 and bc["value"] < 35:
             n.insert(0, dict(kind="الإدارة", title="الإدارة قلقة من النتائج", line="إن استمر الوضع ستُخفَّض ميزانية الانتقالات نهاية الموسم"))
@@ -207,13 +209,34 @@ class Game:
         return P.set_prefs(self.con, **{k: b[k] for k in b if k in P.DEFAULT_PREFS})
 
     # ---------- market
-    def market(self, q):
+    def market_meta(self):
         info = self.info()
-        user = info["club_id"]
-        grp, age, omin, text = q.get("grp", "ALL"), int(q.get("age", 99)), int(q.get("ovr", 0)), q.get("q", "").strip()
-        club = q.get("club")
-        sql = "SELECT * FROM v_player WHERE (club_id IS NULL OR club_id<>?) AND ovr>=?"
-        args = [user, omin]
+        w = db.open_world(self.world)
+        lg = [dict(r) for r in w.execute("SELECT id,name_ar,country,tier FROM leagues ORDER BY country,tier")]
+        names = {r[0]: r[1] for r in w.execute("SELECT id,name_ar FROM clubs")}
+        by = {}
+        for cid, lid in self.con.execute("SELECT club_id,league_id FROM club_season WHERE season=?", (info["season"],)):
+            by.setdefault(lid, []).append(dict(id=cid, name=names.get(cid, str(cid))))
+        for l in lg:
+            l["clubs"] = sorted(by.get(l["id"], []), key=lambda c: c["name"])
+        return dict(leagues=lg)
+
+    def market(self, q):
+        """Every player in the game that matches the form (no result limit). Unset filters mean 'all'."""
+        info = self.info()
+        user, season = info["club_id"], info["season"]
+        grp, text = q.get("grp", "ALL"), q.get("q", "").strip()
+        omin, omax = int(q.get("omin") or 0), int(q.get("omax") or 99)
+        amin, amax = int(q.get("amin") or 0), int(q.get("amax") or 99)
+        lid, club = int(q.get("league") or 0), int(q.get("club") or 0)
+        sql = "SELECT * FROM v_player WHERE (club_id IS NULL OR (club_id>0 AND club_id<>?)) AND ovr>=? AND ovr<=?"
+        args = [user, omin, omax]
+        if club:
+            sql += " AND club_id=?"
+            args.append(club)
+        elif lid:
+            sql += " AND club_id IN (SELECT club_id FROM club_season WHERE season=? AND league_id=?)"
+            args += [season, lid]
         if grp != "ALL":
             sql += " AND pos IN (%s)" % ",".join("?" * len(GRP_POS[grp]))
             args += GRP_POS[grp]
@@ -221,25 +244,28 @@ class Game:
             from engine.names_ar import normalize
             t = normalize(text)
             sql += " AND search >= ? AND search < ?"
-            args += [t, t + "￿"]
-        sql += " ORDER BY ovr DESC LIMIT 400"
-        rows = [dict(r) for r in self.con.execute(sql, args)]
-        out = []
-        free = q.get("free") == "1"
-        for r in rows:
-            if (age < 99 and info["season"] - int(r["birth_date"][:4]) > age):
+            args += [t, t + "\uffff"]
+        sql += " ORDER BY ovr DESC, id"
+        names, out = {}, []
+        for r in self.con.execute(sql, args):
+            r = dict(r)
+            age = season - int(r["birth_date"][:4])
+            if age < amin or age > amax:
                 continue
-            if free and r["club_id"] is not None:
-                continue
-            ctx = N.build_context(self.con, "buy" if r["club_id"] else "free_agent", r["id"], user,
-                                  difficulty=P.get_setting(self.con, "difficulty", "realistic"))
-            est = N.market_estimate(ctx)
             j = self.pjson(r, own=False)
-            j.update(club=self.cname(r["club_id"]) if r["club_id"] else "بلا نادٍ", club_id=r["club_id"], vlow=est["low"], vhigh=est["high"], conf=est["confidence"])
+            if r["club_id"] not in names:
+                names[r["club_id"]] = self.cname(r["club_id"]) if r["club_id"] else "بلا نادٍ"
+            j.update(club=names[r["club_id"]], club_id=r["club_id"])
             out.append(j)
-            if len(out) >= 60:
-                break
         return dict(players=out)
+
+    def market_est(self, q):
+        pid = int(q["id"])
+        r = self.get_player(pid)
+        ctx = N.build_context(self.con, "buy" if r["club_id"] else "free_agent", pid, self.info()["club_id"],
+                              difficulty=P.get_setting(self.con, "difficulty", "realistic"))
+        est = N.market_estimate(ctx)
+        return dict(vlow=est["low"], vhigh=est["high"], conf=est["confidence"])
 
     # ---------- negotiation
     def _nview(self, st, extra=None):
@@ -346,18 +372,37 @@ class Game:
 
     def cups(self):
         info = self.info()
-        out = []
-        for ci in self.con.execute("SELECT league_id,name,comp FROM comp_info WHERE season=? ORDER BY comp,league_id", (info["season"],)):
-            v = comps.view(self.con, ci["league_id"])
-            for rd in v["rounds"]:
+        me = self.cname(info["club_id"])
+        out, merged = [], set()
+        rows = self.con.execute("SELECT league_id,name,comp FROM comp_info WHERE season=? ORDER BY comp,league_id", (info["season"],)).fetchall()
+        for ci in rows:
+            lid = ci["league_id"]
+            if ci["comp"] == "euro" and lid in {comps.EURO[k] for k in comps.CFG}:
+                if any(r["comp"] == "euro_l" and comps.EURO[comps.KEY_OF_LP[r["league_id"]]] == lid for r in rows):
+                    continue                                  # shown inside its league-phase entry
+            v = comps.view(self.con, lid)
+            kind, name, lp, drawn, ddate = ci["comp"], ci["name"], None, True, None
+            tab, mine, rounds = [], [], v["rounds"]
+            if kind == "euro_l":
+                key = comps.KEY_OF_LP[lid]
+                cfg = comps.CFG[key]
+                drawn = comps.draw_open(self.con, info["season"], lid, info["cur_date"])
+                ddate = str(comps.draw_date(self.con, info["season"], lid))
+                name = comps.EURO_NAME[key]
+                lp = dict(direct=cfg["direct"], po=cfg["po"][1])
+                tab = [dict(x, club=self.cname(x["club_id"]), me=x["club_id"] == info["club_id"]) for x in v.get("table", [])]
+                if drawn:
+                    mine = [dict(round=rd["round"], date=f["date"], home=f["home"] == info["club_id"], opp=self.cname(f["away"] if f["home"] == info["club_id"] else f["home"]), hg=f["hg"], ag=f["ag"])
+                            for rd in v["rounds"] for f in rd["fixtures"] if info["club_id"] in (f["home"], f["away"])]
+                kv = comps.view(self.con, comps.EURO[key])
+                rounds = kv["rounds"] if kv else []
+                kind = "euro_l"
+            for rd in rounds:
                 for f in rd["fixtures"]:
                     f["home"], f["away"] = self.cname(f["home"]), self.cname(f["away"])
                     f["winner"] = self.cname(f["winner"]) if f["winner"] else None
             grp = [[dict(x, club=self.cname(x["club_id"]), me=x["club_id"] == info["club_id"]) for x in t] for t in v.get("groups", [])]
-            tab = [dict(x, club=self.cname(x["club_id"]), me=x["club_id"] == info["club_id"]) for x in v.get("table", [])]
-            mine = [dict(round=rd["round"], date=f["date"], home=f["home"] == self.cname(info["club_id"]), opp=f["away"] if f["home"] == self.cname(info["club_id"]) else f["home"], hg=f["hg"], ag=f["ag"])
-                    for rd in v["rounds"] for f in rd["fixtures"] if self.cname(info["club_id"]) in (f["home"], f["away"])] if tab else []
-            out.append(dict(id=ci["league_id"], name=ci["name"], kind=ci["comp"], rounds=v["rounds"], groups=grp, table=tab, mine=mine))
+            out.append(dict(id=lid, name=name, kind=kind, rounds=rounds, groups=grp, table=tab, mine=mine, drawn=drawn, draw_date=ddate, lp=lp))
         hon = [dict(season=r[0], comp=r[1], text=r[2], won=r[3]) for r in self.con.execute("SELECT season,comp_name,result,won FROM club_honours ORDER BY season DESC")]
         return dict(items=out, honours=hon, status=[dict(comp=a, text=b, won=c) for a, b, c in comps.user_status(self.con, info["club_id"], info["season"])])
 
@@ -366,6 +411,8 @@ class Game:
         user = info["club_id"]
         out = []
         for r in self.con.execute("SELECT f.*,r.hg,r.ag FROM fixtures f LEFT JOIN results r ON r.fixture_id=f.id WHERE f.season=? AND (f.home_id=? OR f.away_id=?) ORDER BY f.date", (info["season"], user, user)):
+            if r["comp"] == "euro_l" and not comps.draw_open(self.con, info["season"], r["league_id"], info["cur_date"]):
+                continue
             home = r["home_id"] == user
             opp = r["away_id"] if home else r["home_id"]
             res = None
@@ -632,8 +679,28 @@ class Game:
         except ValueError as e:
             return dict(error=str(e))
 
-    def dev_player(self, pid):
-        return DV.info_for(self.con, pid)
+    def academy_get(self):
+        from engine import academy as AC
+        info = self.info()
+        rows = []
+        for p in AC.members(self.con):
+            j = self.pjson(p)
+            j["can_promote"] = j["age"] > 17
+            rows.append(j)
+        rows.sort(key=lambda x: (-x["pot"], -x["ovr"]))
+        wo = P.window(info["cur_date"])[0]
+        return dict(players=rows, window=wo)
+
+    def academy_promote(self, b):
+        from engine import academy as AC
+        try:
+            AC.promote(self.con, int(b["id"]))
+        except ValueError as e:
+            return dict(error=str(e))
+        return dict(ok=True)
+
+    def dev_player(self, pid, plan=None):
+        return DV.info_for(self.con, pid, plan)
 
     def dev_plan(self, b):
         try:
@@ -784,7 +851,7 @@ def route(g, ep, q, b):
         return dict(error="no career open")
     table = {
         "home": lambda: g.home(), "save": lambda: g.save(), "squad": lambda: g.squad(),
-        "prefs": lambda: g.set_prefs(b), "market": lambda: g.market(q),
+        "prefs": lambda: g.set_prefs(b), "market": lambda: g.market(q), "market/meta": lambda: g.market_meta(), "market/est": lambda: g.market_est(q),
         "player": lambda: g.player_detail(int(q["id"])),
         "neg/start": lambda: g.neg_start(b["kind"], int(b["player_id"])), "neg/act": lambda: g.neg_act(int(b["id"]), b["act"], b.get("offer")),
         "neg/list": lambda: g.neg_list(), "neg/renew": lambda: g.renew(int(b["player_id"])),
@@ -793,7 +860,7 @@ def route(g, ep, q, b):
         "match/advance": lambda: g.match_advance(b), "match/act": lambda: g.match_act(b), "match/commit": lambda: g.match_commit(),
         "season/end": lambda: g.season_end(), "archive": lambda: g.archive(),
         "offers": lambda: g.offers(), "offer/act": lambda: g.offer_act(int(b["id"]), b["act"]),
-        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "presets": lambda: g.presets(b), "list/get": lambda: g.list_get(), "list/set": lambda: g.list_set(b), "loanoffer": lambda: g.loan_act(b), "dev/overview": lambda: DV.overview(g.con), "dev/player": lambda: g.dev_player(int(b["id"])), "dev/plan": lambda: g.dev_plan(b), "dev/period": lambda: g.dev_period(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
+        "cups": lambda: g.cups(), "goals": lambda: g.goals(), "player/full": lambda: g.player_full(int(b["id"])), "plan": lambda: g.plan(b), "presets": lambda: g.presets(b), "list/get": lambda: g.list_get(), "list/set": lambda: g.list_set(b), "loanoffer": lambda: g.loan_act(b), "academy": lambda: g.academy_get(), "academy/promote": lambda: g.academy_promote(b), "dev/overview": lambda: DV.overview(g.con), "dev/player": lambda: g.dev_player(int(b["id"]), b.get("plan")), "dev/plan": lambda: g.dev_plan(b), "dev/period": lambda: g.dev_period(b), "training": lambda: g.training(b or None), "photo/set": lambda: g.photo_set(b), "photo/remove": lambda: g.photo_remove(),
         "setting": lambda: g.set_setting(b["key"], b["value"]), "news": lambda: dict(items=g.news()), "feed": lambda: g.feed(b),
     }
     if ep not in table:

@@ -4,7 +4,7 @@ import random
 from datetime import date
 
 from . import attrs as A
-from .names_ar import pick_unique_name, normalize
+from .names_ar import pick_unique_name, pick_unique_name_for, normalize
 
 # (tier, probability, potential range). Elite/exceptional are deliberately very rare.
 TIERS = [("ordinary", 0.52, (48, 64)), ("good", 0.30, (64, 72)), ("very_good", 0.13, (72, 79)),
@@ -137,3 +137,42 @@ def update_potential(ovr, pot, age, minutes_share, rng):
     if age >= 19 and minutes_share < 0.1 and pot > ovr + 3:
         return max(ovr + 2, pot - rng.randint(1, 2))
     return pot if age <= 28 else ovr
+
+
+def generate_player(rng, used_names, season, club_id, club_country, club_level, kind="established"):
+    """A non-youth replacement for a retired player. kind: established (23-31, strong, not young),
+    talent (young, big potential, weak now), star (young AND strong, very rare)."""
+    if kind == "talent":
+        age = rng.randint(17, 21)
+        pot = int(min(93, max(62, club_level + rng.gauss(4, 7))))
+        ovr = int(max(40, pot - rng.randint(12, 26)))
+    elif kind == "star":
+        age = rng.randint(19, 25)
+        ovr = int(min(90, max(60, club_level + rng.gauss(2, 3))))
+        pot = min(96, ovr + rng.randint(4, 12))
+    else:
+        age = rng.randint(24, 31)
+        ovr = int(min(92, max(48, club_level + rng.gauss(-1, 4))))
+        pot = min(96, ovr + (rng.randint(0, 2) if age <= 26 else 0))
+    growth = _wchoice(rng, GROWTH)
+    pos = _wchoice(rng, POS_W)
+    attrs, arch = A.generate_attrs(pos, ovr, rng)
+    sec = []
+    for p2 in ADJ[pos]:
+        if A.ovr_at(attrs, p2) >= ovr - 4 and len(sec) < 2:
+            sec.append(p2)
+    nat_pick = _wchoice(rng, NATIONS)
+    nat = LOCAL.get(club_country, "EN") if nat_pick == "local" else nat_pick
+    if nat in ("EN", "ES", "DE", "IT", "FR") and rng.random() < 0.08:
+        nat = "BR"
+    foot = "L" if (rng.random() < (0.7 if pos in ("LB", "LW", "LM") else 0.08 if pos in ("RB", "RW", "RM") else 0.24)) else "R"
+    h, w = _height_weight(pos, age, rng)
+    name = pick_unique_name_for(rng, used_names, nat)
+    birth = date(season - age, rng.randint(1, 12), rng.randint(1, 28)).isoformat()
+    value = market_value(ovr, pot, age)
+    return dict(name=name, name_ar=name, search=normalize(name), birth_date=birth, nationality=nat, pos=pos,
+                pos2=",".join(sec), foot=foot, height=h, weight=w, weak_foot=min(5, max(1, int(rng.gauss(2.9, .9)))),
+                skill_moves=min(5, max(1, int(rng.gauss(2.6, .9)))), club_id=club_id, shirt=None, ovr=ovr,
+                potential=pot, growth=growth, attrs=A.pack(attrs), wage=weekly_wage(value), value=value,
+                contract_end=season + rng.randint(2, 4), fitness=rng.randint(88, 100), morale=rng.randint(60, 85),
+                gen_season=season, origin_club_id=club_id, tier=kind)

@@ -102,6 +102,7 @@ PLANS = {
     "st_complete": _P("المهاجم المتكامل", "Complete Forward", ["ST"], dict(finishing=18, positioning=16, sprint_speed=12, dribbling=12, short_passing=12, ball_control=14, strength=16)),
     "st_false9": _P("المهاجم الوهمي", "False Nine", ["ST", "CAM"], dict(vision=20, short_passing=20, ball_control=18, dribbling=16, composure=14, positioning=12)),
     "balanced": _P("التطوير المتوازن", "Balanced Development", [], {}),
+    "suggested": _P("مقترح", "Suggested", [], {}),
     "weakness": _P("معالجة نقاط الضعف", "Weakness Focus", [], {}),
 }
 DEFAULT_FOR = dict(GK="gk_reflex", CB="cb_stopper", LB="fb_attacking", RB="fb_attacking", CDM="dm_anchor", CM="cm_b2b",
@@ -111,13 +112,24 @@ DEFAULT_FOR = dict(GK="gk_reflex", CB="cb_stopper", LB="fb_attacking", RB="fb_at
 def plans_for(pos, alts=()):
     out = [k for k, v in PLANS.items() if pos in v["pos"]]
     out += [k for k, v in PLANS.items() if k not in out and any(a in v["pos"] for a in alts)]
-    return out + ["balanced", "weakness"]
+    return ["suggested"] + out + ["balanced", "weakness"]
 
 
 def weights(plan, pos, attrs):
     """{attr: percent} summing to ~100 for the plan, resolved for this player."""
     if plan == "balanced":
         w = {A.ATTRS[i]: x for i, x in enumerate(A.WEIGHTS[pos]) if x >= 1.5}
+    elif plan == "suggested":
+        ovr = A.ovr_at(attrs, pos)
+        w = {}
+        for i, x in enumerate(A.WEIGHTS[pos]):
+            if x >= 1.5:
+                gap = max(0, ovr + 7 - attrs[i])
+                if gap > 0:
+                    w[A.ATTRS[i]] = x * (gap + 3)
+        if not w:
+            w = {A.ATTRS[i]: x for i, x in enumerate(A.WEIGHTS[pos]) if x >= 1.5}
+        w = dict(sorted(w.items(), key=lambda kv: -kv[1])[:8])
     elif plan == "weakness":
         ovr = A.ovr_at(attrs, pos)
         w = {}
@@ -159,7 +171,8 @@ def _put(con, k, v):
 def _squad(con):
     from . import db
     cid = con.execute("SELECT club_id FROM career_info").fetchone()[0]
-    return db.squad(con, cid)
+    from . import academy
+    return db.squad(con, cid) + academy.members(con)
 
 
 def _age(p, season):
@@ -357,7 +370,7 @@ def set_plan(con, pid, plan=None, intensity=None):
     return info_for(con, pid)
 
 
-def info_for(con, pid):
+def info_for(con, pid, preview=None):
     info = con.execute("SELECT season,seed,cur_date FROM career_info").fetchone()
     p = next((x for x in _squad(con) if x["id"] == pid), None)
     if not p:
@@ -367,7 +380,8 @@ def info_for(con, pid):
     sh, rt, ap = _recent(con, pid, info["cur_date"])
     fac = factors(p, row, info["season"], sh, rt, ap)
     attrs = list(A.unpack(p["attrs"]))
-    xp, w = json.loads(row["xp"] or "{}"), {k: v * 0.8 for k, v in weights(row["plan"], p["pos"], attrs).items()}
+    shown = preview if preview in PLANS else row["plan"]
+    xp, w = json.loads(row["xp"] or "{}"), {k: v * 0.8 for k, v in weights(shown, p["pos"], attrs).items()}
     pot = max(p["potential"], p["ovr"])
     avg = sum(w.values()) / max(1, len(w))
     rows = []
@@ -378,8 +392,11 @@ def info_for(con, pid):
         weeks = None if (rate <= 0.01 or v >= 99) else math.ceil(max(0.0, c - cur) / rate)
         rows.append(dict(attr=a, weight=round(pct, 1), tier=tier(pct), level=v, target=min(99, round(pot + (pct - avg) * 0.5)), xp=round(cur, 1), cost=round(c, 1),
                          pct=round(100 * cur / c), rate=round(rate, 2), weeks=weeks, group=GROUP[a]))
-    pl = row["plan"]
-    return dict(player_id=pid, name=p.get("name_ar") or p["name"], plan=pl, plan_ar=PLANS[pl]["ar"], plan_en=PLANS[pl]["en"], intensity=row["intensity"], intensity_ar=INTENS[row["intensity"]][0],
+    pl = shown
+    allpos = sorted(((q, A.ovr_at(attrs, q)) for q in A.WEIGHTS), key=lambda t: -t[1])
+    own = {p["pos"], *[x for x in (p.get("pos2") or "").split(",") if x]}
+    positions = [dict(pos=q, ovr=v, natural=q in own) for q, v in allpos if q in own or v >= p["ovr"] - 10][:9]
+    return dict(positions=positions, current_plan=row["plan"], previewing=shown != row["plan"], player_id=pid, name=p.get("name_ar") or p["name"], plan=pl, plan_ar=PLANS[pl]["ar"], plan_en=PLANS[pl]["en"], intensity=row["intensity"], intensity_ar=INTENS[row["intensity"]][0],
                 style=row["style"], style_ar=STYLES[row["style"]][0], factors=fac, attrs=rows, last_gain=row["last_gain"], events=json.loads(row["events"] or "[]"),
                 options=[dict(key=k, ar=PLANS[k]["ar"], en=PLANS[k]["en"]) for k in plans_for(p["pos"], (p.get("pos2") or "").split(","))],
                 can_change_in=0 if not row["last_change"] else max(0, SWITCH_COOLDOWN - (date.fromisoformat(info["cur_date"]) - date.fromisoformat(row["last_change"])).days),

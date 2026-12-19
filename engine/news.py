@@ -76,12 +76,35 @@ def _ln(con, lid):
 
 
 # ------------------------------------------------------------------ daily generators
+def draw_news(con, day):
+    """European league-phase draws: announced 3 days before each competition's first match."""
+    from . import comps
+    info = con.execute("SELECT season,club_id FROM career_info").fetchone()
+    season, user = info["season"], info["club_id"]
+    for ci in con.execute("SELECT league_id,name FROM comp_info WHERE season=? AND comp='euro_l'", (season,)).fetchall():
+        lid = ci["league_id"]
+        key = f"drawn_{season}_{lid}"
+        if con.execute("SELECT 1 FROM comp_kv WHERE key=?", (key,)).fetchone() or not comps.draw_open(con, season, lid, day):
+            continue
+        d = comps.draw_date(con, season, lid).isoformat()
+        con.execute("INSERT OR REPLACE INTO comp_kv VALUES(?,?)", (key, "1"))
+        nm = ci["name"].split(" — ")[0]
+        fx = con.execute("SELECT home_id,away_id FROM fixtures WHERE season=? AND league_id=? AND (home_id=? OR away_id=?) ORDER BY round", (season, lid, user, user)).fetchall()
+        if fx:
+            hm = [_cn(con, r["away_id"]) for r in fx if r["home_id"] == user]
+            aw = [_cn(con, r["home_id"]) for r in fx if r["away_id"] == user]
+            add(con, d, "ناديك", f"قرعة {nm}: خصومك", f"على أرضك: {'، '.join(hm)}  ·  خارج أرضك: {'، '.join(aw)}", 2, f"draw{season}{lid}")
+        add(con, d, "أوروبا", f"أُجريت قرعة {nm}", "تم تحديد خصوم كل الأندية في مرحلة الدوري", 1, f"drawg{season}{lid}")
+
+
 def after_day(con, day):
     """Called after every processed matchday."""
     from . import comps, season as S
     ensure(con)
     info = con.execute("SELECT season,club_id FROM career_info").fetchone()
     season = info["season"]
+    with con:
+        draw_news(con, day)
     rows = con.execute("SELECT f.id,f.league_id,f.comp,f.round,f.home_id,f.away_id,f.season,r.hg,r.ag FROM fixtures f JOIN results r ON r.fixture_id=f.id "
                        "WHERE f.date=? AND f.played=1", (day,)).fetchall()
     with con:

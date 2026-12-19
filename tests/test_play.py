@@ -51,7 +51,7 @@ class TestPlay(unittest.TestCase):
         out = P.end_of_season(con)
         self.assertEqual(out["new_season"], 2027)
         self.assertGreater(out["developed"], 4000)
-        cnt = [r[0] for r in con.execute("SELECT COUNT(*) FROM v_player WHERE club_id IS NOT NULL GROUP BY club_id")]
+        cnt = [r[0] for r in con.execute("SELECT COUNT(*) FROM v_player WHERE club_id>0 GROUP BY club_id")]
         self.assertGreaterEqual(min(cnt), 20)
         self.assertEqual(len(con.execute("SELECT * FROM club_history").fetchall()), 1)
         ovrs = [r[0] for r in con.execute("SELECT ovr FROM v_player WHERE club_id IS NOT NULL")]

@@ -9,7 +9,7 @@ const GRP=[['ALL','الكل'],['GK','حراس'],['DF','دفاع'],['MF','وسط'
 const ROLE={limited:'محدود',rotation:'تدوير',important:'مهم',key:'أساسي'};
 const MON=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'],DAY=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const D=iso=>{const d=new Date(iso+'T00:00:00Z');return `${DAY[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`};
-const S={tab:'central',sub:{squad:'hub',transfers:'search'},home:null,boot:null,selP:null,selM:null,fSq:'ALL',qSq:'',sSq:'ovr',mk:{grp:'ALL',age:99,ovr:0,q:'',free:0},comp:{lid:null,round:null}};
+const S={tab:'central',sub:{squad:'hub',transfers:'search'},home:null,boot:null,selP:null,selM:null,fSq:'ALL',qSq:'',sSq:'ovr',mk:{grp:'ALL',omin:'',omax:'',amin:'',amax:'',league:0,club:0,q:''},comp:{lid:null,round:null}};
 let busy=0;
 async function api(ep,body,get){const l=$('#loading');busy++;l.classList.add('on');try{const r=await fetch('/api/'+ep,get?{}:{method:'POST',body:JSON.stringify(body||{})});const j=await r.json();if(j&&j.error&&!j.view){toast('⚠ '+j.error,true)}return j}catch(e){toast('تعذّر الاتصال بالمحرك',true);return {error:String(e)}}finally{if(--busy<=0){l.classList.remove('on');busy=0}}}
 const get=ep=>api(ep,null,true);

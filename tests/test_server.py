@@ -70,7 +70,7 @@ class TestServer(unittest.TestCase):
             if r.get("finished"):
                 break
             n += 1
-            self.assertLess(n, 90)
+            self.assertLess(n, 130)
         self.assertGreaterEqual(n, 30)
         h = self.call("home", get=True)
         self.assertTrue(h["finished"])
