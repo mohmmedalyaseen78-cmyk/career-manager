@@ -378,8 +378,9 @@ class Game:
         for ci in rows:
             lid = ci["league_id"]
             if ci["comp"] == "euro" and lid in {comps.EURO[k] for k in comps.CFG}:
-                if any(r["comp"] == "euro_l" and comps.EURO[comps.KEY_OF_LP[r["league_id"]]] == lid for r in rows):
-                    continue                                  # shown inside its league-phase entry
+                if any(r["comp"] == "euro_l" and comps.EURO[comps.KEY_OF_LP[r["league_id"]]] == lid for r in rows) or \
+                   any(r["comp"] == "euro_g" and r["league_id"] - comps.GROUP_BASE == (0 if lid == comps.EURO["CL"] else 1) for r in rows):
+                    continue                                  # shown inside its league-phase / (old saves) group-stage entry
             v = comps.view(self.con, lid)
             kind, name, lp, drawn, ddate = ci["comp"], ci["name"], None, True, None
             tab, mine, rounds = [], [], v["rounds"]
@@ -397,6 +398,11 @@ class Game:
                 kv = comps.view(self.con, comps.EURO[key])
                 rounds = kv["rounds"] if kv else []
                 kind = "euro_l"
+            if kind == "euro_g":                              # old saves: one entry = groups + the knockout that follows
+                gk = comps.EURO["CL"] if lid == comps.GROUP_BASE else comps.EURO["EL"]
+                kv = comps.view(self.con, gk)
+                rounds = kv["rounds"] if kv else []
+                name = comps.EURO_NAME["CL" if lid == comps.GROUP_BASE else "EL"]
             for rd in rounds:
                 for f in rd["fixtures"]:
                     f["home"], f["away"] = self.cname(f["home"]), self.cname(f["away"])
