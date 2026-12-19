@@ -25,6 +25,20 @@ class TestFeatures(unittest.TestCase):
                                      method="GET" if get else "POST")
         return json.loads(urllib.request.urlopen(req).read())
 
+    def test_legacy_euro_migration(self):
+        import random
+        self.call("career/new", dict(club_id=3, name="مدرب اختبار"))
+        con = self.game.con
+        season = con.execute("SELECT season FROM career_info").fetchone()[0]
+        with con:                                   # make the save look like an old one: EL as groups, no conference league
+            con.execute("DELETE FROM fixtures WHERE season=? AND league_id BETWEEN 2100 AND 2199", (season,))
+            con.execute("DELETE FROM comp_info WHERE season=? AND league_id BETWEEN 2100 AND 2199", (season,))
+            _, el, _ = comps._qualifiers(con, season)
+            comps._make_groups(con, season, "EL", el, random.Random(1), 7, 5)
+        self.assertTrue(comps.ensure_season(con))
+        kinds = [i["kind"] for i in self.call("cups", get=True)["items"]]
+        self.assertEqual((kinds.count("euro_l"), kinds.count("euro_g")), (3, 0))
+
     def test_cups_and_season(self):
         h = self.call("career/new", dict(club_id=3, name="مدرب اختبار"))
         c = self.call("cups", get=True)

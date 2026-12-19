@@ -76,7 +76,7 @@ def ensure_season(con):
     _has_kv(con)
     season, seed = con.execute("SELECT season,seed FROM career_info").fetchone()
     if con.execute("SELECT 1 FROM comp_info WHERE season=?", (season,)).fetchone():
-        return False
+        return _migrate_legacy_euro(con, season, seed)
     rng = random.Random(f"{seed}:{season}:comps")
     with con:
         for idx, ctry in enumerate(_countries(con)):
@@ -639,3 +639,20 @@ def draw_open(con, season, lid, today=None):
         today = con.execute("SELECT cur_date FROM career_info").fetchone()[0]
     d = draw_date(con, season, lid)
     return d is not None and str(today) >= d.isoformat()
+
+
+def _migrate_legacy_euro(con, season, seed):
+    """Saves made before the new European format: if no group-stage match has been played yet, rebuild the three league phases."""
+    if not con.execute("SELECT 1 FROM comp_info WHERE season=? AND comp='euro_g'", (season,)).fetchone():
+        return False
+    if con.execute("SELECT 1 FROM fixtures WHERE season=? AND league_id BETWEEN 2000 AND 2199 AND played=1", (season,)).fetchone():
+        return False
+    rng = random.Random(f"{seed}:{season}:comps:migrate")
+    with con:
+        con.execute("DELETE FROM fixtures WHERE season=? AND league_id BETWEEN 2000 AND 2199", (season,))
+        con.execute("DELETE FROM comp_info WHERE season=? AND league_id BETWEEN 2000 AND 2199", (season,))
+        cl, el, ecl = _qualifiers(con, season)
+        for key, ids in (("CL", cl), ("EL", el), ("ECL", ecl)):
+            if len(ids) >= 12:
+                _make_league_phase(con, season, key, ids, rng)
+    return True
