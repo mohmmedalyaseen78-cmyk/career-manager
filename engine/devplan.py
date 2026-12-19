@@ -395,7 +395,10 @@ def info_for(con, pid, preview=None):
     pl = shown
     allpos = sorted(((q, A.ovr_at(attrs, q)) for q in A.WEIGHTS), key=lambda t: -t[1])
     own = {p["pos"], *[x for x in (p.get("pos2") or "").split(",") if x]}
-    positions = [dict(pos=q, ovr=v, natural=q in own) for q, v in allpos if q in own or v >= p["ovr"] - 10][:9]
+    from . import talents as _T
+    pls = [(q, A.ovr_at(attrs, q)) for q in [p["pos"]] + [x for x in own if x != p["pos"]]]
+    pls += [t for t in sorted(((q, A.ovr_at(attrs, q)) for q in _T.ADJ.get(p["pos"], []) if q not in own), key=lambda t: -t[1]) if t[1] >= p["ovr"] - 4]
+    positions = [dict(pos=q, ovr=v, natural=q in own) for q, v in pls[:4]]
     return dict(positions=positions, current_plan=row["plan"], previewing=shown != row["plan"], player_id=pid, name=p.get("name_ar") or p["name"], plan=pl, plan_ar=PLANS[pl]["ar"], plan_en=PLANS[pl]["en"], intensity=row["intensity"], intensity_ar=INTENS[row["intensity"]][0],
                 style=row["style"], style_ar=STYLES[row["style"]][0], factors=fac, attrs=rows, last_gain=row["last_gain"], events=json.loads(row["events"] or "[]"),
                 options=[dict(key=k, ar=PLANS[k]["ar"], en=PLANS[k]["en"]) for k in plans_for(p["pos"], (p.get("pos2") or "").split(","))],

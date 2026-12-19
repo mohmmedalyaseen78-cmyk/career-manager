@@ -23,6 +23,15 @@ POS_GROUP = {"GK": "GK", "CB": "DF", "LB": "DF", "RB": "DF", "CDM": "MF", "CM": 
 GRP_POS = {"GK": ["GK"], "DF": ["CB", "LB", "RB"], "MF": ["CDM", "CM", "CAM", "LM", "RM"], "FW": ["LW", "RW", "ST"]}
 
 
+def _positions(at, pos, ovr, own):
+    """Natural positions plus at most a few adjacent ones he can really cover (max 4)."""
+    from engine import talents as T
+    out = [(q, A.ovr_at(at, q)) for q in [pos] + [x for x in own if x != pos]]
+    extra = sorted(((q, A.ovr_at(at, q)) for q in T.ADJ.get(pos, []) if q not in own), key=lambda t: -t[1])
+    out += [t for t in extra if t[1] >= ovr - 4]
+    return [dict(pos=q, ovr=v, natural=q in own) for q, v in out[:4]]
+
+
 class Game:
     def __init__(self, saves_dir, world_path, ui_dir):
         self.saves, self.world, self.ui = saves_dir, world_path, ui_dir
@@ -62,8 +71,7 @@ class Game:
         if detail:
             d["attrs"] = dict(zip(A.ATTRS, at))
             own_pos = {p["pos"], *d["pos2"]}
-            d["positions"] = [dict(pos=q, ovr=v, natural=q in own_pos) for q, v in
-                              sorted(((q, A.ovr_at(at, q)) for q in A.WEIGHTS), key=lambda t: -t[1]) if q in own_pos or v >= p["ovr"] - 10][:9]
+            d["positions"] = _positions(at, p["pos"], p["ovr"], own_pos)
         return d
 
     def get_player(self, pid):
