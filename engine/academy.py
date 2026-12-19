@@ -30,8 +30,11 @@ def refill(con, new_season=None):
     rep = _rep(con, user)
     with con:
         for pid in ids:
-            r = con.execute("SELECT birth_date FROM v_player WHERE id=?", (pid,)).fetchone()
-            if not r or season - int(r[0][:4]) > 20:
+            r = con.execute("SELECT birth_date,potential FROM v_player WHERE id=?", (pid,)).fetchone()
+            age = season - int(r[0][:4]) if r else 99
+            # prospects without a big future leave as they age, which keeps the academy young
+            leave = (not r or age > 20 or (age >= 19 and r[1] < 76 and rng.random() < 0.6) or (age == 18 and r[1] < 68 and rng.random() < 0.3))
+            if leave:
                 con.execute("DELETE FROM academy WHERE player_id=?", (pid,))
                 con.execute("UPDATE gen_players SET club_id=-1 WHERE id=?", (pid,))
         have = con.execute("SELECT COUNT(*) FROM academy").fetchone()[0]

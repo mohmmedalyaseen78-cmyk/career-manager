@@ -327,8 +327,8 @@ def offseason(con, on_rows):
     for r in rows:
         age = new_season - int(r["birth_date"][:4]) - 1  # age during the season that just ended
         if r["club_id"] != user and age >= 30:
-            pr = {30: .05, 31: .14, 32: .30, 33: .50, 34: .72}.get(age, .93)
-            if r["ovr"] >= 80:
+            pr = {30: .05, 31: .14, 32: .30, 33: .50, 34: .72}.get(age, 1.0 if age >= 38 else .93)
+            if r["ovr"] >= 80 and age < 38:
                 pr *= 0.5
             if rng.random() < pr:                      # AI clubs release / retire their old players
                 upd.append((r["id"], -1, r["ovr"], r["potential"], r["attrs"], 0, 0, new_season, 70, 100, 70, 0, 0))
@@ -666,27 +666,53 @@ def _season_numbers(con):
         ((f.home_id=? AND r.ag=0) OR (f.away_id=? AND r.hg=0))""", (season, lid, user, user)).fetchone()[0] if lid else 0
     cup = con.execute("SELECT COALESCE(MAX(round),0) FROM fixtures WHERE season=? AND league_id BETWEEN 1000 AND 1999 AND (home_id=? OR away_id=?)",
                       (season, user, user)).fetchone()[0]
-    young = con.execute("""SELECT COUNT(*) FROM player_season_stats s JOIN v_player p ON p.id=s.player_id
-        WHERE s.season=? AND s.club_id=? AND s.apps>=8 AND ?-CAST(substr(p.birth_date,1,4) AS INT)<=21""", (season, user, season)).fetchone()[0]
-    return dict(pos=pos, expected=exp, gf=row["gf"] if row else 0, clean=cs, cup=cup, young=young, size=len(tb), played=row["p"] if row else 0)
+    cuprounds = con.execute("SELECT MAX(rounds) FROM comp_info WHERE season=? AND comp='cup' AND league_id BETWEEN 1000 AND 1999 AND league_id IN "
+                            "(SELECT DISTINCT league_id FROM fixtures WHERE season=? AND (home_id=? OR away_id=?))", (season, season, user, user)).fetchone()[0] or 5
+    # blend reputation rank with current squad strength rank so the objectives follow the club's real condition
+    def strength(c):
+        top = sorted((p["ovr"] for p in db.squad(con, c)), reverse=True)[:14]
+        return sum(top) / len(top) if top else 0
+    st = {c: strength(c) for c in ids}
+    srank = 1 + sum(1 for c in ids if st[c] > st.get(user, 0))
+    exp = round((exp + srank) / 2)
+    return dict(pos=pos, expected=exp, gf=row["gf"] if row else 0, clean=cs, cup=cup, cuprounds=cuprounds, size=len(tb), played=row["p"] if row else 0,
+                w=row["w"] if row else 0, l=row["l"] if row else 0, pts=row["pts"] if row else 0)
 
 
-GOALS = [  # key, label, reward money, reputation
-    ("pos", "إنهاء الدوري في المركز المتوقع أو أفضل", 3_000_000, 1),
-    ("atk", "تسجيل 55 هدفاً في الدوري أو أكثر", 2_000_000, 1),
-    ("def", "الحفاظ على نظافة الشباك في 10 مباريات", 2_000_000, 1),
-    ("cup", "بلوغ ربع نهائي الكأس المحلية", 2_500_000, 1),
-    ("yth", "إشراك لاعب عمره 21 سنة أو أقل في 8 مباريات", 1_500_000, 1),
-]
+def goal_targets(n):
+    """Season objectives scaled to the club: ambitious for the big sides, modest for the small ones."""
+    size = max(4, n["size"])
+    games = 2 * (size - 1)
+    frac = (n["expected"] - 1) / max(1, size - 1)                 # 0 = favourite ... 1 = bottom
+    atk = round(games * (1.85 - 0.85 * frac))
+    clean = round(games * (0.40 - 0.22 * frac))
+    cup = max(2, min(n["cuprounds"], round(n["cuprounds"] - 1 - 2.5 * frac)))
+    cup_label = "بلوغ النهائي" if cup >= n["cuprounds"] else "بلوغ نصف نهائي الكأس المحلية" if cup == n["cuprounds"] - 1 else "بلوغ ربع نهائي الكأس المحلية" if cup == n["cuprounds"] - 2 else f"بلوغ الدور {cup} من الكأس المحلية"
+    if frac < 0.25:
+        extra = ("wins", f"تحقيق {round(games * 0.66)} فوزاً في الدوري", round(games * 0.66))
+    elif frac < 0.7:
+        extra = ("pts", f"جمع {round(games * 1.45)} نقطة في الدوري", round(games * 1.45))
+    else:
+        extra = ("pts", f"جمع {round(games * 1.05)} نقطة للبقاء بأمان", round(games * 1.05))
+    return atk, clean, cup, cup_label, extra
+
+
+GOAL_REWARD = dict(pos=(3_000_000, 1), atk=(2_000_000, 1), **{"def": (2_000_000, 1)}, cup=(2_500_000, 1), extra=(2_000_000, 1))
 
 
 def season_goals(con):
     n = _season_numbers(con)
-    prog = dict(pos=(n["pos"] or 99, n["expected"]), atk=(n["gf"], 55), **{"def": (n["clean"], 10)}, cup=(n["cup"], 4), yth=(n["young"], 1))
+    atk, clean, cup, cup_label, extra = goal_targets(n)
+    exp = n["expected"]
+    rows = [("pos", f"إنهاء الدوري في المركز {exp} أو أفضل", n["pos"] or 99, exp),
+            ("atk", f"تسجيل {atk} هدفاً في الدوري أو أكثر", n["gf"], atk),
+            ("def", f"الحفاظ على نظافة الشباك في {clean} مباراة", n["clean"], clean),
+            ("cup", cup_label, n["cup"], cup),
+            ("extra", extra[1], n["w"] if extra[0] == "wins" else n["pts"], extra[2])]
     out = []
-    for k, label, money, rep in GOALS:
-        cur, tgt = prog[k]
+    for k, label, cur, tgt in rows:
         done = cur <= tgt if k == "pos" else cur >= tgt
+        money, rep = GOAL_REWARD[k]
         out.append(dict(key=k, label=label, current=cur, target=tgt, done=bool(done), money=money, rep=rep, lower_is_better=(k == "pos")))
     return out
 

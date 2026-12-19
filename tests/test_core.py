@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from engine import attrs as A, talents as T, db, season as S
 from engine.career import CareerManager, ConfirmRequired
 from engine.match import (MatchSession, auto_lineup, simulate_detailed, simulate_fast, team_strength, validate_match)
-from engine.names_ar import FIRST, FAMILY, normalize
+from engine.names_ar import FIRST, FAMILY, FOREIGN, normalize
 from engine.worldgen import build_world
 
 TMP = tempfile.mkdtemp(prefix="grafeco_test_")
@@ -59,8 +59,8 @@ class TestTalents(unittest.TestCase):
         self.assertEqual(len(set(names)), 3000)
         for n in names[:200]:
             first, fam = n.split(" ", 1)
-            self.assertIn(first, FIRST)
-            self.assertIn(fam, FAMILY)
+            self.assertTrue(first in FIRST or any(first in f for f, _ in FOREIGN.values()), n)
+            self.assertTrue(fam in FAMILY or any(fam in l for _, l in FOREIGN.values()), n)
             self.assertNotRegex(n, r"[A-Za-z0-9]")
 
     def test_rarity(self):

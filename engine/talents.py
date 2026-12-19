@@ -93,7 +93,7 @@ def generate_youth(rng, used_names, season, club_id, club_country, academy_quali
     foot = "L" if (rng.random() < (0.7 if pos in ("LB", "LW", "LM") else 0.08 if pos in ("RB", "RW", "RM")
                                    else 0.24)) else "R"
     h, w = _height_weight(pos, age, rng)
-    name = pick_unique_name(rng, used_names)
+    name = pick_unique_name_for(rng, used_names, nat)
     birth = date(season - age, rng.randint(1, 12), rng.randint(1, 28)).isoformat()
     value = market_value(ovr, pot, age)
     d = dict(name=name, name_ar=name, search=normalize(name), birth_date=birth, nationality=nat, pos=pos,
